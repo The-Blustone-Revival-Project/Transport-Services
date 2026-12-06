@@ -1,0 +1,136 @@
+name: blustone-transport
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-adapter: &adapter
+  image: blustone-transport-adapter:local
+  build:
+    context: .
+    args:
+      COMMAND: adapter
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging: *logging
+  restart: unless-stopped
+  healthcheck:
+    test: [CMD, /service, health]
+    interval: 10s
+    timeout: 5s
+    retries: 3
+  depends_on:
+    session-service:
+      condition: service_healthy
+    demo-backend:
+      condition: service_started
+
+services:
+  smoke-client:
+    profiles: [tools]
+    build:
+      context: .
+      args:
+        COMMAND: smoke-client
+    command: [-a, "http://adapter-a:8080", -b, "http://adapter-b:8080"]
+    logging: *logging
+
+  certgen:
+    profiles: [tools]
+    build:
+      context: .
+      args:
+        COMMAND: devcert
+    user: "0:0"
+    command: [-out, /certs]
+    volumes:
+      - ./.secrets:/certs
+    logging: *logging
+
+  session-service:
+    image: blustone-transport-session:local
+    build:
+      context: .
+      args:
+        COMMAND: session-service
+    environment:
+      INSTANCE_ID: session-1
+      LISTEN_ADDR: :8443
+      SQLITE_PATH: /data/sessions.db
+      SESSION_TTL: 24h
+      STORAGE_KEY_FILE: /certs/storage.key
+      MTLS_CERT_FILE: /certs/session.crt
+      MTLS_KEY_FILE: /certs/session.key
+      MTLS_CA_FILE: /certs/ca.crt
+      IDENTITIES_FILE: /config/identities.json
+      HEALTH_URL: https://session-service:8443/readyz
+      HEALTH_CERT_FILE: /certs/health.crt
+      HEALTH_KEY_FILE: /certs/health.key
+    volumes:
+      - session-data:/data
+      - ./.secrets/session-service.crt:/certs/session.crt:ro
+      - ./.secrets/session-service.key:/certs/session.key:ro
+      - ./.secrets/ca.crt:/certs/ca.crt:ro
+      - ./.secrets/storage.key:/certs/storage.key:ro
+      - ./.secrets/healthcheck.crt:/certs/health.crt:ro
+      - ./.secrets/healthcheck.key:/certs/health.key:ro
+      - ./config/identities.demo.json:/config/identities.json:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: *logging
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, /service, health]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  adapter-a:
+    <<: *adapter
+    ports: ["127.0.0.1:8081:8080"]
+    environment:
+      INSTANCE_ID: adapter-a
+      ROUTES_FILE: /config/routes.json
+      SESSION_URL: https://session-service:8443
+      MTLS_CERT_FILE: /certs/client.crt
+      MTLS_KEY_FILE: /certs/client.key
+      MTLS_CA_FILE: /certs/ca.crt
+    volumes:
+      - ./config/routes.demo.json:/config/routes.json:ro
+      - ./.secrets/adapter-a.crt:/certs/client.crt:ro
+      - ./.secrets/adapter-a.key:/certs/client.key:ro
+      - ./.secrets/ca.crt:/certs/ca.crt:ro
+
+  adapter-b:
+    <<: *adapter
+    ports: ["127.0.0.1:8082:8080"]
+    environment:
+      INSTANCE_ID: adapter-b
+      ROUTES_FILE: /config/routes.json
+      SESSION_URL: https://session-service:8443
+      MTLS_CERT_FILE: /certs/client.crt
+      MTLS_KEY_FILE: /certs/client.key
+      MTLS_CA_FILE: /certs/ca.crt
+    volumes:
+      - ./config/routes.demo.json:/config/routes.json:ro
+      - ./.secrets/adapter-b.crt:/certs/client.crt:ro
+      - ./.secrets/adapter-b.key:/certs/client.key:ro
+      - ./.secrets/ca.crt:/certs/ca.crt:ro
+
+  demo-backend:
+    image: blustone-transport-demo:local
+    build:
+      context: .
+      args:
+        COMMAND: demo-backend
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: *logging
+
+volumes:
+  session-data:

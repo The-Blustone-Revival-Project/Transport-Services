@@ -1,0 +1,233 @@
+// Package storage owns the SQLite database. Adapters use the private session API
+// instead of opening this file. Keys are encrypted with a mounted AES-GCM key.
+package storage
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"blustone-transport/internal/session"
+	_ "modernc.org/sqlite"
+)
+
+type SQLite struct {
+	path string
+	db   *sql.DB
+	aead cipher.AEAD
+	ttl  time.Duration
+	now  func() time.Time
+}
+
+func Open(path string, master []byte, ttl time.Duration) (*SQLite, error) {
+	if len(master) != 32 || ttl <= 0 {
+		return nil, errors.New("invalid storage key or session lifetime")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = f.Close(); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	for _, statement := range []string{
+		"PRAGMA journal_mode=WAL", "PRAGMA busy_timeout=5000", "PRAGMA synchronous=FULL",
+		"PRAGMA temp_store=MEMORY",
+		`CREATE TABLE IF NOT EXISTS sessions (
+		 token_hash TEXT PRIMARY KEY, key_cipher BLOB NOT NULL,
+		 created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+		 generation INTEGER NOT NULL DEFAULT 1, revoked INTEGER NOT NULL DEFAULT 0)`,
+		"CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at)",
+	} {
+		if _, err = db.Exec(statement); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	block, err := aes.NewCipher(master)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	s := &SQLite{path: path, db: db, aead: aead, ttl: ttl, now: time.Now}
+	// A persisted canary detects the wrong master key before serving requests.
+	if _, err = db.Exec("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value BLOB NOT NULL)"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	var check []byte
+	err = db.QueryRow("SELECT value FROM settings WHERE name='key_check'").Scan(&check)
+	if errors.Is(err, sql.ErrNoRows) {
+		check, err = s.seal([]byte("blustone-session-store-v1"), []byte("key_check"))
+		if err == nil {
+			_, err = db.Exec("INSERT INTO settings(name,value) VALUES('key_check',?)", check)
+		}
+	} else if err == nil {
+		var decoded []byte
+		decoded, err = s.open(check, []byte("key_check"))
+		if err == nil && string(decoded) != "blustone-session-store-v1" {
+			err = errors.New("invalid key check")
+		}
+		clear(decoded)
+	}
+	if err != nil {
+		db.Close()
+		return nil, errors.New("unable to open encrypted session store")
+	}
+	return s, nil
+}
+
+func (s *SQLite) Close() error                   { return s.db.Close() }
+func (s *SQLite) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+func tokenHash(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(h[:])
+}
+
+func (s *SQLite) seal(key, aad []byte) ([]byte, error) {
+	nonce := make([]byte, s.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return s.aead.Seal(nonce, nonce, key, aad), nil
+}
+func (s *SQLite) open(blob, aad []byte) ([]byte, error) {
+	n := s.aead.NonceSize()
+	if len(blob) < n+s.aead.Overhead() {
+		return nil, errors.New("invalid stored context")
+	}
+	return s.aead.Open(nil, blob[:n], blob[n:], aad)
+}
+
+func (s *SQLite) Create(ctx context.Context, key []byte) (session.Context, error) {
+	if len(key) != 48 {
+		return session.Context{}, errors.New("derived key must contain 48 bytes")
+	}
+	random := make([]byte, 32)
+	if _, err := rand.Read(random); err != nil {
+		return session.Context{}, err
+	}
+	token := base64.RawURLEncoding.EncodeToString(random)
+	hash := tokenHash(token)
+	blob, err := s.seal(key, []byte(hash))
+	if err != nil {
+		return session.Context{}, err
+	}
+	now := s.now().UTC().Truncate(time.Second)
+	expires := now.Add(s.ttl).Truncate(time.Second)
+	_, err = s.db.ExecContext(ctx, "INSERT INTO sessions(token_hash,key_cipher,created_at,expires_at) VALUES(?,?,?,?)", hash, blob, now.Unix(), expires.Unix())
+	if err != nil {
+		return session.Context{}, err
+	}
+	return session.Context{Token: token, Key: append([]byte{}, key...), CreatedAt: now, ExpiresAt: expires, Generation: 1}, nil
+}
+
+func (s *SQLite) Lookup(ctx context.Context, token string) (session.Context, error) {
+	if len(token) != 43 {
+		return session.Context{}, session.ErrNotFound
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return session.Context{}, err
+	}
+	defer tx.Rollback()
+	now := s.now().UTC().Truncate(time.Second)
+	hash := tokenHash(token)
+	var blob []byte
+	var created, expires int64
+	var generation uint64
+	err = tx.QueryRowContext(ctx, "SELECT key_cipher,created_at,expires_at,generation FROM sessions WHERE token_hash=? AND revoked=0 AND expires_at>?", hash, now.Unix()).Scan(&blob, &created, &expires, &generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return session.Context{}, session.ErrNotFound
+	}
+	if err != nil {
+		return session.Context{}, err
+	}
+	key, err := s.open(blob, []byte(hash))
+	if err != nil {
+		return session.Context{}, fmt.Errorf("stored context integrity failure")
+	}
+	// Lookup renews inactivity expiry without changing token, key or generation.
+	// Never shorten a previously granted expiry after clock/TTL changes.
+	if renewed := now.Add(s.ttl).Unix(); renewed > expires {
+		expires = renewed
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE sessions SET expires_at=? WHERE token_hash=?", expires, hash); err != nil {
+		clear(key)
+		return session.Context{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		clear(key)
+		return session.Context{}, err
+	}
+	return session.Context{Token: token, Key: key, CreatedAt: time.Unix(created, 0).UTC(), ExpiresAt: time.Unix(expires, 0).UTC(), Generation: generation}, nil
+}
+
+func (s *SQLite) Revoke(ctx context.Context, token string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE sessions SET revoked=1 WHERE token_hash=?", tokenHash(token))
+	return err
+}
+
+// Purge removes expired records. Revoked records remain until their expiry.
+func (s *SQLite) Purge(ctx context.Context) error {
+	_, err := s.PurgeExpired(ctx)
+	return err
+}
+
+// PurgeExpired returns only a count, never token hashes or key material.
+func (s *SQLite) PurgeExpired(ctx context.Context) (int64, error) {
+	result, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at<=?", s.now().Unix())
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+type Stats struct {
+	Sessions      int64
+	DatabaseBytes int64
+	WALBytes      int64
+}
+
+// Stats reports approximate file sizes and a current row count. It does not
+// checkpoint or compact the database and returns no session identifiers.
+func (s *SQLite) Stats(ctx context.Context) (Stats, error) {
+	var out Stats
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions").Scan(&out.Sessions); err != nil {
+		return out, err
+	}
+	for path, target := range map[string]*int64{s.path: &out.DatabaseBytes, s.path + "-wal": &out.WALBytes} {
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) && path == s.path+"-wal" {
+			continue
+		}
+		if err != nil {
+			return out, err
+		}
+		*target = info.Size()
+	}
+	return out, nil
+}

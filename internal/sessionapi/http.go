@@ -1,0 +1,241 @@
+// Package sessionapi is the private mTLS transport-context interface. It is a
+// restoration API, not an endpoint called by the game client.
+package sessionapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"time"
+
+	"blustone-transport/internal/observability"
+	"blustone-transport/internal/session"
+)
+
+type Policy map[string][]string // certificate URI SAN -> permitted operations
+
+// Policy files are reloaded per request, so disabling an identity also denies
+// requests on existing keep-alive connections. File errors fail closed.
+func FilePolicy(path string) func() (Policy, error) {
+	return func() (Policy, error) {
+		b, e := os.ReadFile(path)
+		if e != nil {
+			return nil, e
+		}
+		var p Policy
+		e = json.Unmarshal(b, &p)
+		return p, e
+	}
+}
+
+func authorized(r *http.Request, p Policy, operation string) bool {
+	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+		return false
+	}
+	cert := r.TLS.PeerCertificates[0]
+	if time.Now().Before(cert.NotBefore) || !time.Now().Before(cert.NotAfter) {
+		return false
+	}
+	// Exactly one URI identity is required; identities are never read from headers.
+	if len(cert.URIs) != 1 {
+		return false
+	}
+	for _, op := range p[cert.URIs[0].String()] {
+		if op == operation {
+			return true
+		}
+	}
+	return false
+}
+
+func reply(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+func fail(w http.ResponseWriter, status int, code string) {
+	reply(w, status, map[string]string{"error": code})
+}
+func decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if d.Decode(value) != nil {
+		fail(w, 400, "invalid_request")
+		return false
+	}
+	if d.Decode(new(any)) != io.EOF {
+		fail(w, 400, "invalid_request")
+		return false
+	}
+	return true
+}
+
+func Handler(store session.Service, policy func() (Policy, error), logger *slog.Logger) http.Handler {
+	mux := http.NewServeMux()
+	guard := func(operation string, next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			p, err := policy()
+			if err != nil {
+				fail(w, 503, "authorization_unavailable")
+				return
+			}
+			if !authorized(r, p, operation) {
+				fail(w, 403, "service_forbidden")
+				return
+			}
+			next(w, r)
+		}
+	}
+	mux.HandleFunc("POST /v1/sessions", guard("create", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Key []byte `json:"key"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		defer clear(in.Key)
+		if len(in.Key) != 48 {
+			fail(w, 400, "invalid_key")
+			return
+		}
+		out, err := store.Create(r.Context(), in.Key)
+		if err != nil {
+			fail(w, 503, "store_unavailable")
+			return
+		}
+		defer clear(out.Key)
+		reply(w, 201, out)
+	}))
+	mux.HandleFunc("POST /v1/sessions/lookup", guard("lookup", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Token string `json:"token"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		out, err := store.Lookup(r.Context(), in.Token)
+		if errors.Is(err, session.ErrNotFound) {
+			fail(w, 404, "context_unavailable")
+			return
+		}
+		if err != nil {
+			fail(w, 503, "store_unavailable")
+			return
+		}
+		defer clear(out.Key)
+		reply(w, 200, out)
+	}))
+	mux.HandleFunc("POST /v1/sessions/revoke", guard("revoke", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Token string `json:"token"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if store.Revoke(r.Context(), in.Token) != nil {
+			fail(w, 503, "store_unavailable")
+			return
+		}
+		w.WriteHeader(204)
+	}))
+	mux.HandleFunc("GET /healthz", guard("health", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, map[string]string{"status": "ok"}) }))
+	mux.HandleFunc("GET /readyz", guard("health", func(w http.ResponseWriter, r *http.Request) {
+		if store.Ping(r.Context()) != nil {
+			fail(w, 503, "store_unavailable")
+			return
+		}
+		reply(w, 200, map[string]string{"status": "ready"})
+	}))
+	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true}, true, mux)
+}
+
+type Client struct {
+	base string
+	http *http.Client
+}
+
+func NewClient(base string, config *tls.Config) (*Client, error) {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return nil, errors.New("session URL must be an HTTPS origin")
+	}
+	if config == nil || config.InsecureSkipVerify || len(config.Certificates) == 0 || config.RootCAs == nil {
+		return nil, errors.New("verified mutual TLS required")
+	}
+	return &Client{base: u.Scheme + "://" + u.Host, http: &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: config.Clone(), MaxIdleConnsPerHost: 16, IdleConnTimeout: 30 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+type requestIDKey struct{}
+
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestIDKey{}, id)
+}
+
+func (c *Client) call(ctx context.Context, method, path string, input, output any) error {
+	var body bytes.Buffer
+	if input != nil {
+		if err := json.NewEncoder(&body).Encode(input); err != nil {
+			return err
+		}
+	}
+	defer clear(body.Bytes())
+	r, err := http.NewRequestWithContext(ctx, method, c.base+path, &body)
+	if err != nil {
+		return err
+	}
+	r.Header.Set("Content-Type", "application/json")
+	if id, ok := ctx.Value(requestIDKey{}).(string); ok {
+		r.Header.Set("X-Request-ID", id)
+	}
+	resp, err := c.http.Do(r)
+	if err != nil {
+		return errors.New("session service connection failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 404 {
+		return session.ErrNotFound
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return errors.New("session service rejected request")
+	}
+	if output != nil {
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
+		if err != nil || len(b) > 4096 {
+			return errors.New("invalid session response")
+		}
+		defer clear(b)
+		if err = json.Unmarshal(b, output); err != nil {
+			return errors.New("invalid session response")
+		}
+	}
+	return nil
+}
+func (c *Client) Create(ctx context.Context, key []byte) (session.Context, error) {
+	var out session.Context
+	err := c.call(ctx, "POST", "/v1/sessions", struct {
+		Key []byte `json:"key"`
+	}{key}, &out)
+	return out, err
+}
+func (c *Client) Lookup(ctx context.Context, token string) (session.Context, error) {
+	var out session.Context
+	err := c.call(ctx, "POST", "/v1/sessions/lookup", struct {
+		Token string `json:"token"`
+	}{token}, &out)
+	return out, err
+}
+func (c *Client) Revoke(ctx context.Context, token string) error {
+	return c.call(ctx, "POST", "/v1/sessions/revoke", struct {
+		Token string `json:"token"`
+	}{token}, nil)
+}
+func (c *Client) Ping(ctx context.Context) error { return c.call(ctx, "GET", "/readyz", nil, nil) }

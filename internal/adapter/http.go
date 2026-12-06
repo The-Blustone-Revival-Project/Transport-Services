@@ -1,0 +1,284 @@
+// Package adapter applies the PV wire protocol around explicit backend routes.
+// It does not implement player authentication or any game/account business API.
+package adapter
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"blustone-transport/internal/observability"
+	"blustone-transport/internal/protocol"
+	"blustone-transport/internal/session"
+	"blustone-transport/internal/sessionapi"
+)
+
+type Handler struct {
+	sessions                    session.Service
+	routes                      map[string]compiledRoute
+	client                      *http.Client
+	backendClients              map[string]*http.Client
+	requestLimit, responseLimit int64
+}
+
+func New(config Config, sessions session.Service, logger *slog.Logger, transport http.RoundTripper) (http.Handler, error) {
+	timeout, err := config.Timeout()
+	if err != nil {
+		return nil, err
+	}
+	if config.MaxRequestBytes == 0 {
+		config.MaxRequestBytes = 1 << 20
+	}
+	if config.MaxResponseBytes == 0 {
+		config.MaxResponseBytes = 8 << 20
+	}
+	if config.MaxRequestBytes < 256 || config.MaxRequestBytes > 64<<20 || config.MaxResponseBytes < 256 || config.MaxResponseBytes > 64<<20 {
+		return nil, errors.New("invalid body limits")
+	}
+	if transport == nil {
+		transport = &http.Transport{MaxIdleConnsPerHost: 32, IdleConnTimeout: 30 * time.Second}
+	}
+	routes, err := compileRoutes(config)
+	if err != nil {
+		return nil, err
+	}
+	h := &Handler{sessions: sessions, routes: routes, requestLimit: config.MaxRequestBytes, responseLimit: config.MaxResponseBytes, client: &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	h.backendClients, err = backendClients(config, transport, timeout)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{"/shared_secret/Exchange": true}
+	for path := range routes {
+		known[path] = true
+	}
+	return observability.HTTP(logger, known, false, h), nil
+}
+
+func publicError(w http.ResponseWriter, status, code int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"result_code": code, "ret_data": nil})
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+		if r.Method != "GET" {
+			w.WriteHeader(405)
+			return
+		}
+		if r.URL.Path == "/readyz" && h.sessions.Ping(r.Context()) != nil {
+			w.WriteHeader(503)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+		return
+	}
+	if r.Method != "POST" {
+		w.Header().Set("Allow", "POST")
+		publicError(w, 405, resultInvalidParam)
+		return
+	}
+	if r.URL.RawQuery != "" {
+		publicError(w, 400, resultInvalidParam)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, h.requestLimit)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		publicError(w, 413, resultInvalidParam)
+		return
+	}
+	defer clear(body)
+	r = r.WithContext(sessionapi.WithRequestID(r.Context(), r.Header.Get("X-Request-ID")))
+	if r.URL.Path == "/shared_secret/Exchange" {
+		h.exchange(w, r, body)
+		return
+	}
+	route, ok := h.routes[r.URL.Path]
+	if !ok {
+		publicError(w, 404, resultInvalidParam)
+		return
+	}
+	var ctx session.Context
+	var plaintext []byte
+	if route.Protected {
+		media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if e != nil || media != "application/octet-stream" {
+			publicError(w, 400, resultInvalidParam)
+			return
+		}
+		ctx, err = h.sessions.Lookup(r.Context(), r.Header.Get("PV-AccessToken"))
+		if errors.Is(err, session.ErrNotFound) {
+			publicError(w, 401, 3)
+			return
+		}
+		if err != nil {
+			publicError(w, 503, resultServerFailure)
+			return
+		}
+		defer clear(ctx.Key)
+		plaintext, err = protocol.Open(ctx.Key, body, r.Header.Get("PV-Signature"))
+		if err != nil {
+			publicError(w, 400, resultInvalidParam)
+			return
+		}
+		defer clear(plaintext)
+	} else {
+		// An explicitly plain route must not accidentally forward ciphertext.
+		media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if e != nil || media != "application/x-www-form-urlencoded" || r.Header.Get("PV-Signature") != "" {
+			publicError(w, 400, resultInvalidParam)
+			return
+		}
+		plaintext = body
+	}
+	if _, err = url.ParseQuery(string(plaintext)); err != nil {
+		h.respond(w, r, ctx, route.Protected, 400, failureEnvelope(resultInvalidParam))
+		return
+	}
+	// Forward exact verified bytes: form ordering and escaping are not rewritten.
+	request, err := http.NewRequestWithContext(r.Context(), "POST", route.Upstream, strings.NewReader(string(plaintext)))
+	if err != nil {
+		publicError(w, 500, resultServerFailure)
+		return
+	}
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("X-Request-ID", r.Header.Get("X-Request-ID"))
+	request.Header.Set("Accept", "application/json")
+	client := h.client
+	if specific := h.backendClients[route.Backend]; specific != nil {
+		client = specific
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		h.backendFailure(w, r, ctx, route.Protected, classifyBackendError(err))
+		return
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		h.backendFailure(w, r, ctx, route.Protected, resultServerFailure)
+		return
+	}
+	result, err := io.ReadAll(io.LimitReader(response.Body, h.responseLimit+1))
+	if err != nil {
+		h.backendFailure(w, r, ctx, route.Protected, classifyBackendError(err))
+		return
+	}
+	if int64(len(result)) > h.responseLimit || !json.Valid(result) {
+		h.backendFailure(w, r, ctx, route.Protected, resultServerFailure)
+		return
+	}
+	defer clear(result)
+	if route.Response == "data" {
+		result = append(append([]byte(`{"result_code":1,"ret_data":`), result...), '}')
+		defer clear(result)
+	} else {
+		var envelope map[string]json.RawMessage
+		if json.Unmarshal(result, &envelope) != nil {
+			h.backendFailure(w, r, ctx, route.Protected, resultServerFailure)
+			return
+		}
+		var code int
+		if json.Unmarshal(envelope["result_code"], &code) != nil || len(envelope["ret_data"]) == 0 {
+			h.backendFailure(w, r, ctx, route.Protected, resultServerFailure)
+			return
+		}
+	}
+	h.respond(w, r, ctx, route.Protected, 200, result)
+}
+
+func (h *Handler) exchange(w http.ResponseWriter, r *http.Request, body []byte) {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		publicError(w, 400, resultInvalidParam)
+		return
+	}
+	// The client factory conditionally protects exchanges after it already has
+	// a context. Authenticate with the old context, then return the new raw DER
+	// signed with the newly derived key. Other in-flight old requests may finish.
+	if media == "application/octet-stream" {
+		old, e := h.sessions.Lookup(r.Context(), r.Header.Get("PV-AccessToken"))
+		if errors.Is(e, session.ErrNotFound) {
+			publicError(w, 401, 3)
+			return
+		}
+		if e != nil {
+			publicError(w, 503, resultServerFailure)
+			return
+		}
+		defer clear(old.Key)
+		decoded, e := protocol.Open(old.Key, body, r.Header.Get("PV-Signature"))
+		if e != nil {
+			publicError(w, 400, resultInvalidParam)
+			return
+		}
+		defer clear(decoded)
+		body = decoded
+	} else if media != "application/x-www-form-urlencoded" || r.Header.Get("PV-Signature") != "" {
+		publicError(w, 400, resultInvalidParam)
+		return
+	}
+	fields, err := url.ParseQuery(string(body))
+	if err != nil || len(fields) != 1 || len(fields["publicKey"]) != 1 {
+		publicError(w, 400, resultInvalidParam)
+		return
+	}
+	response, key, err := protocol.Exchange(fields.Get("publicKey"))
+	if err != nil {
+		publicError(w, 400, resultInvalidParam)
+		return
+	}
+	defer clear(key)
+	ctx, err := h.sessions.Create(r.Context(), key)
+	if err != nil {
+		publicError(w, 503, resultServerFailure)
+		return
+	}
+	defer clear(ctx.Key)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("PV-AccessToken", ctx.Token)
+	w.Header().Set("PV-Signature", protocol.Sign(key, response))
+	_, _ = w.Write(response)
+}
+
+func (h *Handler) respond(w http.ResponseWriter, r *http.Request, ctx session.Context, protected bool, status int, body []byte) {
+	if !protected {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+		return
+	}
+	encoding := ""
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		part = strings.TrimSpace(part)
+		if part == "x-pv2-secure-v2" {
+			encoding = part
+			break
+		}
+		if part == "x-pv2-secure-v1" {
+			encoding = part
+		}
+	}
+	ciphertext, signature, err := protocol.ProtectResponse(ctx.Key, body, encoding)
+	if err != nil {
+		publicError(w, 500, resultServerFailure)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("PV-AccessToken", ctx.Token)
+	w.Header().Set("PV-Signature", signature)
+	if encoding != "" {
+		w.Header().Set("Content-Encoding", encoding)
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(ciphertext)
+}

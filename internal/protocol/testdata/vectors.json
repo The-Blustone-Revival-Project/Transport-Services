@@ -1,0 +1,10 @@
+{
+  "provenance": "Synthetic independent Python cryptography and hashlib calculation, not a captured client exchange. Private scalar values 1 and 2 are public test inputs only.",
+  "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+  "plaintext": "pvid=1001&otp=synthetic&message=hello%20world",
+  "ciphertext_hex": "2fa449a03b73e6fc844aa5c0f40586fbf61d54837d810a942f4542e38d50630d8a8eadae020465d79036059b6f4f87da",
+  "signature": "jE76PRAW2Z21QsbYSPLVkuW3wyPYIIMQWWAhnORjo2pLRrHOV4ynjgoPOnrBSuhR",
+  "p384_public_1_base64url": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEqofKIr6LBTeOscce8yCtdG4dO2KLp5uYWfdB4IJUKjhVAvJdv1UpbDpUXjhydgq3NhfeSpYmLG9dnpi_kpLcKfj0Hb0omhR86doxE7XwuMAKYLHOHX6BnXpDHXyQ6g5f",
+  "p384_public_2_der_hex": "3076301006072a8648ce3d020106052b810400220362000408d999057ba3d2d969260045c55b97f089025959a6f434d651d207d19fb96e9e4fe0e86ebe0e64f85b96a9c75295df618e80f1fa5b1b3cedb7bfe8dffd6dba74b275d875bc6cc43e904e505f256ab4255ffd43e94d39e22d61501e700a940e80",
+  "p384_derived_hex": "13bc10f98b1cd57bfb1bcea13777e088f5bd500ae310be038d14a1942d7c40ecb577511f07a881ef8db2a8a6d7602e14"
+}

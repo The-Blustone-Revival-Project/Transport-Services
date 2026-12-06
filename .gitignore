@@ -24,3 +24,11 @@ logs/
 Thumbs.db
 __pycache__/
 *.pyc
+.tools/
+.secrets/
+.data/
+coverage.out
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
