@@ -1,0 +1,26 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.key
+*.pem
+*.p12
+*.pfx
+secrets/
+
+# Local build and runtime artifacts
+build/
+dist/
+out/
+logs/
+*.log
+*.tmp
+
+# Editor and OS files
+.idea/
+.vs/
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
