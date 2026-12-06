@@ -1,3 +1,4 @@
+// session-service owns shared transport keys behind the private mTLS API.
 package main
 
 import (
@@ -50,6 +51,7 @@ func main() {
 		logger.Error("configuration_error", "code", "invalid_identities")
 		os.Exit(1)
 	}
+	// Delete stale sessions before listening, then run bounded hourly housekeeping.
 	runCleanup(ctx, store, logger, "startup")
 	go func() {
 		ticker := time.NewTicker(time.Hour)

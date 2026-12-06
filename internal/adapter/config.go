@@ -12,6 +12,8 @@ import (
 	"blustone-transport/internal/routecatalog"
 )
 
+// Route selects an exact public path and its backend representation. Protected
+// is a pointer so omission means the safe default (true), rather than false.
 type Route struct {
 	Path      string `json:"path"`
 	Backend   string `json:"backend,omitempty"`
@@ -20,6 +22,8 @@ type Route struct {
 	Response  string `json:"response,omitempty"` // defaults to envelope
 }
 
+// Group expands a documented catalog name, or an explicit path subset, into
+// exact routes. It never grants a wildcard prefix or adds backend business logic.
 type Group struct {
 	Backend  string   `json:"backend"`
 	Response string   `json:"response,omitempty"`
@@ -34,6 +38,7 @@ type BackendTLS struct {
 	CAFile   string `json:"ca_file"`
 }
 
+// Config is loaded once at startup; file paths resolve relative to ROUTES_FILE.
 type Config struct {
 	BackendTLS       map[string]BackendTLS `json:"backend_tls,omitempty"`
 	BackendTimeout   string                `json:"backend_timeout,omitempty"` // Go duration, default 15s
@@ -67,7 +72,6 @@ func (c *Config) ResolveFiles(directory string) {
 		}
 		c.BackendTLS[name] = settings
 	}
-
 }
 
 type compiledRoute struct {
@@ -87,6 +91,8 @@ func validPath(path string) bool {
 	return err == nil && strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.ContainsAny(path, "%\\?#") && !strings.Contains(path, "..") && u.Path == path && path != "/healthz" && path != "/readyz" && path != "/shared_secret/Exchange"
 }
 
+// compileRoutes expands groups first, then applies explicit route overrides.
+// Backend identity travels with the destination; a direct URL override clears it.
 func compileRoutes(config Config) (map[string]compiledRoute, error) {
 	for name, origin := range config.Backends {
 		if name == "" || !validDestination(origin, true) {

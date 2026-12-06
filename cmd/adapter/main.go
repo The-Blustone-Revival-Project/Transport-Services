@@ -1,3 +1,4 @@
+// adapter hosts public transport; account and gameplay rules live in backends.
 package main
 
 import (

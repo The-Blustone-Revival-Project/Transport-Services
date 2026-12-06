@@ -19,7 +19,10 @@ import (
 	"blustone-transport/internal/session"
 )
 
-type Policy map[string][]string // certificate URI SAN -> permitted operations
+// Policy maps one certificate URI SAN to explicit operations. A trusted CA alone
+// grants no access. Lookup reveals a transport key, so only transport operators
+// should receive it; ordinary game backends receive no session-store permission.
+type Policy map[string][]string
 
 // Policy files are reloaded per request, so disabling an identity also denies
 // requests on existing keep-alive connections. File errors fail closed.

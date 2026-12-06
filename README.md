@@ -1,10 +1,12 @@
-# Blustone Transport
+# Blustone Transport Services
 
 Public protocol adapters and shared transport-session infrastructure for Blustone's restored online services.
 
+**Version 1.0.0** - [release notes and downloads](https://github.com/The-Blustone-Revival-Project/Transport-Services/releases/tag/v1.0.0). The Docker bundle runs prebuilt images without a Go installation; [release instructions](docs/releases/v1.0.0.md) explain loading images and generating local development credentials.
+
 ## Start the Docker demonstration
 
-This first implementation runs **two independent adapters and one mTLS session service backed by SQLite**. Public routing/load balancing belongs to infrastructure. The same session works through either adapter without sticky sessions. Successful session lookups renew the configurable inactivity timeout (default 24 hours), keeping active play from hitting an absolute session-age limit.
+The demonstration runs **two independent adapters and one mTLS session service backed by SQLite**. Public routing/load balancing belongs to infrastructure. The same session works through either adapter without sticky sessions. Successful session lookups renew the configurable inactivity timeout (default 24 hours), keeping active play from hitting an absolute session-age limit.
 
 Install Docker with Compose support, then run from this directory:
 

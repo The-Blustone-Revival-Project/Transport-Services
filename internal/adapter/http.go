@@ -19,6 +19,7 @@ import (
 	"blustone-transport/internal/sessionapi"
 )
 
+// Handler authenticates public transport before any application request is sent.
 type Handler struct {
 	sessions                    session.Service
 	routes                      map[string]compiledRoute
@@ -27,6 +28,7 @@ type Handler struct {
 	requestLimit, responseLimit int64
 }
 
+// New validates routes and loads backend TLS identities before serving traffic.
 func New(config Config, sessions session.Service, logger *slog.Logger, transport http.RoundTripper) (http.Handler, error) {
 	timeout, err := config.Timeout()
 	if err != nil {
@@ -110,6 +112,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var ctx session.Context
 	var plaintext []byte
+	// A context lookup renews inactivity before signature verification. Only a
+	// fully verified request may be parsed or dispatched; lookup is not login.
 	if route.Protected {
 		media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if e != nil || media != "application/octet-stream" {
@@ -178,6 +182,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer clear(result)
+	// Data mode is success-only wrapping. Envelope mode preserves business errors;
+	// neither mode controls encryption, which is handled independently by respond.
 	if route.Response == "data" {
 		result = append(append([]byte(`{"result_code":1,"ret_data":`), result...), '}')
 		defer clear(result)

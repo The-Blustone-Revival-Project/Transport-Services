@@ -7,7 +7,7 @@ x-logging: &logging
     max-file: "3"
 
 x-adapter: &adapter
-  image: blustone-transport-adapter:local
+  image: blustone-transport-adapter:${TRANSPORT_VERSION:-local}
   build:
     context: .
     args:
@@ -30,6 +30,7 @@ x-adapter: &adapter
 
 services:
   smoke-client:
+    image: blustone-transport-smoke-client:${TRANSPORT_VERSION:-local}
     profiles: [tools]
     build:
       context: .
@@ -39,6 +40,7 @@ services:
     logging: *logging
 
   certgen:
+    image: blustone-transport-certgen:${TRANSPORT_VERSION:-local}
     profiles: [tools]
     build:
       context: .
@@ -51,7 +53,7 @@ services:
     logging: *logging
 
   session-service:
-    image: blustone-transport-session:local
+    image: blustone-transport-session:${TRANSPORT_VERSION:-local}
     build:
       context: .
       args:
@@ -122,7 +124,7 @@ services:
       - ./.secrets/ca.crt:/certs/ca.crt:ro
 
   demo-backend:
-    image: blustone-transport-demo:local
+    image: blustone-transport-demo:${TRANSPORT_VERSION:-local}
     build:
       context: .
       args:

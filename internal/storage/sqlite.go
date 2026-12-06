@@ -145,6 +145,8 @@ func (s *SQLite) Create(ctx context.Context, key []byte) (session.Context, error
 	return session.Context{Token: token, Key: append([]byte{}, key...), CreatedAt: now, ExpiresAt: expires, Generation: 1}, nil
 }
 
+// Lookup decrypts a valid context and commits its renewed inactivity deadline
+// in one transaction. Expired/revoked contexts cannot be resurrected by lookup.
 func (s *SQLite) Lookup(ctx context.Context, token string) (session.Context, error) {
 	if len(token) != 43 {
 		return session.Context{}, session.ErrNotFound

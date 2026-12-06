@@ -55,4 +55,4 @@ The independent peer and fault-injection checks were local verification tooling,
 
 These checks establish synthetic Docker packaging and transport behavior. They do not establish original APK acceptance, compatibility of null-data error envelopes with every client callback, full account/game behavior, production CDN behavior, production throughput or database high availability. The demo backend implements only `/demo/echo`; registering all API paths does not implement their business logic. Development certificates expire after seven days and are not production credentials.
 
-No version 1 tag, release publication or remote push is part of this verification pass.
+The verification pass preceded release preparation; version 1.0.0 publication is tracked separately in the [release notes](releases/v1.0.0.md).
