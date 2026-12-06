@@ -99,6 +99,11 @@ def main():
     parser.add_argument("--docker", default="docker")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     options = parser.parse_args()
+    # Docker Desktop invokes sibling credential helpers. An explicit --docker
+    # path must work even when the caller has not refreshed its user PATH.
+    docker_executable = shutil.which(options.docker) or options.docker
+    if Path(docker_executable).is_file():
+        os.environ["PATH"] = str(Path(docker_executable).resolve().parent) + os.pathsep + os.environ.get("PATH", "")
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise RuntimeError("VERSION must contain a release version such as 1.0.0")
