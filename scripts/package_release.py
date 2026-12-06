@@ -93,6 +93,17 @@ def zip_directory(source, target):
                 archive.write(path, path.relative_to(source))
 
 
+def linux_archive(source, target):
+    # Windows-created files have no executable mode; set portable Unix modes
+    # explicitly so a Linux user can run bin/* immediately after extraction.
+    def permissions(info):
+        info.mode = 0o755 if info.isdir() or (info.isfile() and info.name.startswith("bin/")) else 0o644
+        return info
+    with tarfile.open(target, "w:gz") as archive:
+        for path in sorted(source.iterdir()):
+            archive.add(path, arcname=path.name, filter=permissions)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--go", default="go")
@@ -135,9 +146,7 @@ def main():
                 run(options.go, "build", "-trimpath", "-ldflags=-s -w", "-o", str(destination), "./cmd/" + command, env=env)
             (stage / "BUILD.json").write_text(json.dumps({"version": version, "revision": revision, "platform": system + "/amd64"}, indent=2) + "\n", encoding="utf-8")
             if system == "linux":
-                with tarfile.open(asset, "w:gz") as archive:
-                    for path in sorted(stage.iterdir()):
-                        archive.add(path, arcname=path.name)
+                linux_archive(stage, asset)
             else:
                 zip_directory(stage, asset)
         images = []

@@ -25,6 +25,7 @@ jobs:
           cache: true
       - name: Test with race detector and vet
         run: |
+          python3 -m unittest discover -s scripts -p 'test_*.py'
           go test -race ./...
           go vet ./...
       - name: Build and smoke-test Docker deployment
