@@ -150,6 +150,19 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		}
 		w.WriteHeader(204)
 	}))
+	mux.HandleFunc("POST /v1/sessions/invalidate", guard("invalidate", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Token string `json:"token"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if store.Invalidate(r.Context(), in.Token) != nil {
+			fail(w, 503, "store_unavailable")
+			return
+		}
+		w.WriteHeader(204)
+	}))
 	mux.HandleFunc("GET /healthz", guard("health", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, map[string]string{"status": "ok"}) }))
 	mux.HandleFunc("GET /readyz", guard("health", func(w http.ResponseWriter, r *http.Request) {
 		if store.Ping(r.Context()) != nil {
@@ -158,7 +171,7 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		}
 		reply(w, 200, map[string]string{"status": "ready"})
 	}))
-	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true}, true, mux)
+	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true, "/v1/sessions/invalidate": true}, true, mux)
 }
 
 type Client struct {
@@ -238,6 +251,11 @@ func (c *Client) Lookup(ctx context.Context, token string) (session.Context, err
 }
 func (c *Client) Revoke(ctx context.Context, token string) error {
 	return c.call(ctx, "POST", "/v1/sessions/revoke", struct {
+		Token string `json:"token"`
+	}{token}, nil)
+}
+func (c *Client) Invalidate(ctx context.Context, token string) error {
+	return c.call(ctx, "POST", "/v1/sessions/invalidate", struct {
 		Token string `json:"token"`
 	}{token}, nil)
 }

@@ -161,7 +161,10 @@ func (s *SQLite) Lookup(ctx context.Context, token string) (session.Context, err
 	var blob []byte
 	var created, expires int64
 	var generation uint64
-	err = tx.QueryRowContext(ctx, "SELECT key_cipher,created_at,expires_at,generation FROM sessions WHERE token_hash=? AND revoked=0 AND expires_at>?", hash, now.Unix()).Scan(&blob, &created, &expires, &generation)
+	var state int
+	// Existing integer column: 0 active, 1 hard revoked, 2 recovery-only.
+	// This preserves compatibility with databases created by version 1.0.0.
+	err = tx.QueryRowContext(ctx, "SELECT key_cipher,created_at,expires_at,generation,revoked FROM sessions WHERE token_hash=? AND revoked IN (0,2) AND expires_at>?", hash, now.Unix()).Scan(&blob, &created, &expires, &generation, &state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return session.Context{}, session.ErrNotFound
 	}
@@ -174,7 +177,7 @@ func (s *SQLite) Lookup(ctx context.Context, token string) (session.Context, err
 	}
 	// Lookup renews inactivity expiry without changing token, key or generation.
 	// Never shorten a previously granted expiry after clock/TTL changes.
-	if renewed := now.Add(s.ttl).Unix(); renewed > expires {
+	if renewed := now.Add(s.ttl).Unix(); state == 0 && renewed > expires {
 		expires = renewed
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE sessions SET expires_at=? WHERE token_hash=?", expires, hash); err != nil {
@@ -185,7 +188,14 @@ func (s *SQLite) Lookup(ctx context.Context, token string) (session.Context, err
 		clear(key)
 		return session.Context{}, err
 	}
-	return session.Context{Token: token, Key: key, CreatedAt: time.Unix(created, 0).UTC(), ExpiresAt: time.Unix(expires, 0).UTC(), Generation: generation}, nil
+	return session.Context{Token: token, Key: key, CreatedAt: time.Unix(created, 0).UTC(), ExpiresAt: time.Unix(expires, 0).UTC(), Generation: generation, RecoveryRequired: state == 2}, nil
+}
+
+// Invalidate retains the key only to authenticate a terminal response. It never
+// resurrects revoked/expired contexts or extends their existing deadline.
+func (s *SQLite) Invalidate(ctx context.Context, token string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE sessions SET revoked=2 WHERE token_hash=? AND revoked=0 AND expires_at>?", tokenHash(token), s.now().Unix())
+	return err
 }
 
 func (s *SQLite) Revoke(ctx context.Context, token string) error {

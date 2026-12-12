@@ -25,8 +25,9 @@ func (noSessions) Create(context.Context, []byte) (session.Context, error) {
 func (noSessions) Lookup(context.Context, string) (session.Context, error) {
 	return session.Context{}, session.ErrNotFound
 }
-func (noSessions) Revoke(context.Context, string) error { return nil }
-func (noSessions) Ping(context.Context) error           { return nil }
+func (noSessions) Revoke(context.Context, string) error     { return nil }
+func (noSessions) Invalidate(context.Context, string) error { return nil }
+func (noSessions) Ping(context.Context) error               { return nil }
 
 func TestExchangeRequiresCommittedContext(t *testing.T) {
 	private, err := ecdh.P384().GenerateKey(rand.Reader)

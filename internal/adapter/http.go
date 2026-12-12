@@ -136,6 +136,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer clear(plaintext)
+		if ctx.RecoveryRequired {
+			h.respond(w, r, ctx, true, 200, failureEnvelope(3))
+			return
+		}
 	} else {
 		// An explicitly plain route must not accidentally forward ciphertext.
 		media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -228,6 +232,10 @@ func (h *Handler) exchange(w http.ResponseWriter, r *http.Request, body []byte) 
 			return
 		}
 		defer clear(decoded)
+		if old.RecoveryRequired {
+			h.respond(w, r, old, true, 200, failureEnvelope(3))
+			return
+		}
 		body = decoded
 	} else if media != "application/x-www-form-urlencoded" || r.Header.Get("PV-Signature") != "" {
 		publicError(w, 400, resultInvalidParam)

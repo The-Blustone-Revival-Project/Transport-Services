@@ -267,6 +267,33 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+	// Invalidation is shared by both adapters; verified requests receive only
+	// an authenticated terminal error and must never reach the backend again.
+	if err = bClient.Invalidate(context.Background(), token); err == nil {
+		t.Fatal("invalidation granted without its explicit policy operation")
+	}
+	policyMu.Lock()
+	policy["spiffe://blustone.local/adapter-b"] = append(policy["spiffe://blustone.local/adapter-b"], "invalidate")
+	policyMu.Unlock()
+	if err = bClient.Invalidate(context.Background(), token); err != nil {
+		t.Fatal(err)
+	}
+	before = calls.Load()
+	for _, origin := range []string{a.URL, b.URL} {
+		status, body, e := send(origin, mac)
+		var envelope struct {
+			Code int `json:"result_code"`
+		}
+		if e != nil || status != 200 || json.Unmarshal(body, &envelope) != nil || envelope.Code != 3 {
+			t.Fatalf("invalidated context did not receive protected code 3: %d %v", status, e)
+		}
+		if status, _, e = send(origin, "bad-signature"); e != nil || status != 400 {
+			t.Fatal("invalidated context skipped request verification")
+		}
+	}
+	if calls.Load() != before {
+		t.Fatal("invalidated request reached backend")
+	}
 	a.Close()
 	if status, _, e := send(b.URL, mac); e != nil || status != 200 {
 		t.Fatal("remaining adapter lost session")

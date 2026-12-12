@@ -62,6 +62,8 @@ docker build --build-arg COMMAND=session-service -t blustone-transport-session:l
 
 ## Connecting backends
 
+See [authenticated recovery](docs/recovery.md) for explicit session invalidation and protected code 3 responses.
+
 Configure backend origins once in `ROUTES_FILE`, then assign documented route groups to them:
 
 ```json
