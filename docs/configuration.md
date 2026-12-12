@@ -2,6 +2,8 @@
 
 Settings come from environment variables, route JSON and mounted certificate files. Startup fails on missing required configuration. The private session API always requires mTLS.
 
+Internal TLS now requires TLS 1.3 and hybrid P-384 + ML-KEM-1024 key establishment (`SecP384r1MLKEM1024`), with no classical-only fallback. This applies to the session service and HTTPS backend clients, including named per-backend trust settings. Update all peers before deploying; older TLS implementations can fail the handshake. Public client-facing TLS remains separate for compatibility. Certificate authentication still uses conventional X.509 signatures; this is not a claim of fully post-quantum mTLS. Plain HTTP demo origins remain unencrypted and must be replaced with HTTPS/mTLS for real account deployment.
+
 ## Adapter
 
 | Variable | Default / requirement |

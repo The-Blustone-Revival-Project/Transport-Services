@@ -72,7 +72,7 @@ docker build --build-arg COMMAND=session-service -t blustone-transport-session:l
 
 See [authenticated recovery](docs/recovery.md) for explicit session invalidation and protected code 3 responses.
 
-[Replay tracking](docs/replay.md) is available with explicit per-route opt-in. A shared SQLite dispatch ledger coordinates adapters; completed responses can use durable encrypted SQLite storage or shared-service memory. All default catalog routes remain unguarded until reviewed and enabled.
+[Replay tracking](docs/replay.md) is available with explicit per-route opt-in. A shared SQLite dispatch ledger coordinates adapters; completed responses can use durable encrypted SQLite storage or shared-service memory. Guest registration (`/v2/account/RegisterGuest`) is explicitly guarded so a same-context retry returns the originally issued identity/credentials. Other default catalog routes remain unguarded until reviewed and enabled.
 
 Configure backend origins once in `ROUTES_FILE`, then assign documented route groups to them:
 

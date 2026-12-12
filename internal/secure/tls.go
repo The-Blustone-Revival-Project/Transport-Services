@@ -9,6 +9,15 @@ import (
 	"os"
 )
 
+// Policy requires TLS 1.3 and hybrid P-384 + ML-KEM-1024 key establishment.
+// Peers without this group fail the handshake rather than falling back to
+// classical ECDH. Certificate signatures remain conventional X.509 signatures.
+// Public client-facing TLS uses a separate policy for legacy app compatibility.
+func Policy() *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024}}
+}
+
 func roots(path string) (*x509.CertPool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -30,7 +39,9 @@ func Client(certFile, keyFile, caFile string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}, RootCAs: pool}, nil
+	config := Policy()
+	config.Certificates, config.RootCAs = []tls.Certificate{cert}, pool
+	return config, nil
 }
 
 func Server(certFile, keyFile, caFile string) (*tls.Config, error) {
@@ -42,7 +53,9 @@ func Server(certFile, keyFile, caFile string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert}, nil
+	config := Policy()
+	config.Certificates, config.ClientCAs, config.ClientAuth = []tls.Certificate{cert}, pool, tls.RequireAndVerifyClientCert
+	return config, nil
 }
 
 // TrustClient configures server authentication without presenting a client identity.
@@ -51,5 +64,7 @@ func TrustClient(caFile string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}, nil
+	config := Policy()
+	config.RootCAs = pool
+	return config, nil
 }

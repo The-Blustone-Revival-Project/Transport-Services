@@ -41,7 +41,7 @@ func main() {
 		logger.Error("configuration_error", "code", "invalid_session_url")
 		os.Exit(1)
 	}
-	backendTransport := &http.Transport{MaxIdleConnsPerHost: 32, IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: 5 * time.Second}
+	backendTransport := &http.Transport{MaxIdleConnsPerHost: 32, IdleConnTimeout: 30 * time.Second, TLSHandshakeTimeout: 5 * time.Second, TLSClientConfig: secure.Policy()}
 	if os.Getenv("BACKEND_MTLS_CERT_FILE") != "" || os.Getenv("BACKEND_MTLS_KEY_FILE") != "" || os.Getenv("BACKEND_CA_FILE") != "" {
 		backendTransport.TLSClientConfig, err = secure.Client(os.Getenv("BACKEND_MTLS_CERT_FILE"), os.Getenv("BACKEND_MTLS_KEY_FILE"), os.Getenv("BACKEND_CA_FILE"))
 		if err != nil {

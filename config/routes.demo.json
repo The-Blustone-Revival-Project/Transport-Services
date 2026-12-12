@@ -17,6 +17,11 @@
     {
       "path": "/demo/echo",
       "backend": "demo"
+    },
+    {
+      "path": "/v2/account/RegisterGuest",
+      "backend": "platform",
+      "replay_guard": true
     }
   ],
   "groups": {

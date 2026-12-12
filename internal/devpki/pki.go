@@ -82,7 +82,7 @@ func Generate(dir string) error {
 	if err = write("ca.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: caDER})); err != nil {
 		return err
 	}
-	for _, name := range []string{"session-service", "adapter-a", "adapter-b", "healthcheck", "untrusted-adapter"} {
+	for _, name := range []string{"session-service", "accounts", "adapter-a", "adapter-b", "healthcheck", "untrusted-adapter"} {
 		key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if e != nil {
 			return e
@@ -92,8 +92,8 @@ func Generate(dir string) error {
 			return e
 		}
 		cert := &x509.Certificate{SerialNumber: n, Subject: pkix.Name{CommonName: name}, NotBefore: ca.NotBefore, NotAfter: ca.NotAfter, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
-		if name == "session-service" {
-			cert.DNSNames = []string{"session-service", "localhost"}
+		if name == "session-service" || name == "accounts" {
+			cert.DNSNames = []string{name, "localhost"}
 			cert.IPAddresses = []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
 			cert.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
 		} else {

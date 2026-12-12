@@ -48,4 +48,9 @@ func TestDefaultConfigurationEnablesEntireCatalog(t *testing.T) {
 	if len(routes) != 280 {
 		t.Fatalf("want 278 catalog routes + discovery + demo, got %d", len(routes))
 	}
+	for path, route := range routes {
+		if route.ReplayGuard != (path == "/v2/account/RegisterGuest") {
+			t.Errorf("unexpected default replay policy: %s", path)
+		}
+	}
 }

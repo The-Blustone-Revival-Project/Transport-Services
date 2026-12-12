@@ -15,7 +15,7 @@ Every route defaults to `replay_guard: false`. Enable it only after confirming t
 }
 ```
 
-Discovery and built-in exchange are not replay-guarded. Unguarded routes retain their existing repeated-request and backend-failure behavior. All shipped catalog defaults remain unguarded. No claim is made that every mutation is safe to enable.
+Discovery and built-in exchange are not replay-guarded. Unguarded routes retain their existing repeated-request and backend-failure behavior. The shipped configuration explicitly guards `/v2/account/RegisterGuest`: an exact retry within one transport context must return the original account credentials. New transport contexts remain separate registration intents, preserving guest reroll. Other shipped catalog defaults remain unguarded; login is deliberately not guarded. No claim is made that every mutation is safe to enable.
 
 The identity is the transport token plus SHA-256 of the destination scope, a NUL separator, the exact public route, another NUL separator and the exact verified plaintext form bytes. Destination scope defaults to the resolved upstream URL, keeping different game servers independent even when they receive the same token and form. Because the request MAC is deterministic over those bytes, this matches the intended verified-signature identity without depending on its textual Base64 spelling. Nothing is parsed or reordered to manufacture equivalence. Different tokens, destinations, routes or form bytes have independent records. The ledger stores a hash of the token, the fingerprint and dispatch metadata, never request bodies or account credentials.
 
