@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
 param([string]$Path = (Join-Path $PSScriptRoot '../.secrets/grafana-admin-password'))
 $ErrorActionPreference = 'Stop'
 $fullPath = [System.IO.Path]::GetFullPath($Path)

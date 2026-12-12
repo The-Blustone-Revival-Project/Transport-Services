@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Package observability emits structured, allowlisted request diagnostics and
+// bounded service summaries. Log collection and dashboards are optional readers.
 package observability
 
 import (

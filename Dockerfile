@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
 FROM golang:1.27.4-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -15,6 +17,7 @@ LABEL org.opencontainers.image.title="Blustone Transport Services" \
       org.opencontainers.image.revision=$REVISION \
       org.opencontainers.image.source="https://github.com/The-Blustone-Revival-Project/Transport-Services"
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY LICENSE /LICENSE
 COPY --from=build /service /service
 COPY --from=build --chown=65532:65532 /empty /data
 USER 65532:65532

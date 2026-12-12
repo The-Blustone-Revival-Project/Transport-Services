@@ -1,7 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package storage
 
 import (
-	"blustone-transport/internal/session"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -9,6 +10,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"blustone-transport/internal/session"
 )
 
 type cachedReplay struct {
@@ -16,6 +19,8 @@ type cachedReplay struct {
 	expires int64
 }
 type replayCache struct {
+	// The mutex coordinates the volatile body map with committed SQLite
+	// transitions. It does not make multiple session-service processes safe.
 	sync.Mutex
 	durable  bool
 	ttl      time.Duration
@@ -61,6 +66,8 @@ func (s *SQLite) pruneReplay(ctx context.Context, now int64) error {
 	return err
 }
 
+// BeginReplay commits ownership before dispatch. Every existing fingerprint is
+// either still waiting, replayable, or recovery-only; it is never re-owned.
 func (s *SQLite) BeginReplay(ctx context.Context, in session.ReplayRequest) (session.ReplayResult, error) {
 	if len(in.Token) != 43 || !validFingerprint(in.Fingerprint) || in.LeaseSeconds < 1 || in.LeaseSeconds > 600 {
 		return session.ReplayResult{}, errors.New("invalid replay request")
@@ -143,6 +150,9 @@ func (s *SQLite) BeginReplay(ctx context.Context, in session.ReplayRequest) (ses
 	return session.ReplayResult{State: "recovery"}, err
 }
 
+// CompleteReplay atomically stores a response or records uncertainty. A recovery
+// transition is committed before returning its error, so callers must not assume
+// that every non-nil error means no database changes occurred.
 func (s *SQLite) CompleteReplay(ctx context.Context, in session.ReplayCompletion) error {
 	if len(in.Token) != 43 || !validFingerprint(in.Fingerprint) || len(in.Owner) != 32 || (!in.Uncertain && (len(in.Body) == 0 || len(in.Body) > 8<<20)) {
 		return errors.New("invalid replay completion")

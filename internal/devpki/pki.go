@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package devpki generates synthetic, short-lived certificates for local demos
 // and integration tests. It is not a production certificate authority.
 package devpki

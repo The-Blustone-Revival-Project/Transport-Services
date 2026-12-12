@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package adapter
 
 import (
@@ -15,7 +17,11 @@ import (
 // Route selects an exact public path and its backend representation. Protected
 // is a pointer so omission means the safe default (true), rather than false.
 type Route struct {
+	// Empty scope uses the resolved upstream URL. An override deliberately
+	// joins adapters for one backend; do not share it across separate worlds.
 	ReplayScope string `json:"replay_scope,omitempty"`
+	// Guarding is explicit per operation: identical forms can otherwise mean
+	// two legitimate actions. Omission leaves replay protection disabled.
 	ReplayGuard *bool  `json:"replay_guard,omitempty"`
 	Path        string `json:"path"`
 	Backend     string `json:"backend,omitempty"`

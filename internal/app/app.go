@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package app contains process configuration and lifecycle, not protocol logic.
 package app
 

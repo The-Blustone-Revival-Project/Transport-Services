@@ -1,12 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package adapter
 
 import (
-	"blustone-transport/internal/observability"
-	"blustone-transport/internal/session"
 	"errors"
 	"net/http"
+
+	"blustone-transport/internal/observability"
+	"blustone-transport/internal/session"
 )
 
+// allowRate runs only after signature verification and before replay lookup or
+// backend dispatch. A quota rejection is not a completed business operation.
+// Disabled policies add no rate RPC; enabled policies fail closed on API errors.
 func (h *Handler) allowRate(w http.ResponseWriter, r *http.Request, c session.Context) bool {
 	if !c.RateLimitEnabled {
 		return true

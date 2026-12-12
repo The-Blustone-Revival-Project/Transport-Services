@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package routecatalog is a path allowlist derived from the API documentation.
 // Groups are routing conveniences; they do not imply original physical hosts.
 package routecatalog

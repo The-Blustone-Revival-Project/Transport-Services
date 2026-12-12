@@ -1,13 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package adapter
 
 import (
-	"blustone-transport/internal/observability"
-	"blustone-transport/internal/session"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
 	"time"
+
+	"blustone-transport/internal/observability"
+	"blustone-transport/internal/session"
 )
 
 func (h *Handler) invalidateForRecovery(parent context.Context, token string) {
@@ -16,6 +19,8 @@ func (h *Handler) invalidateForRecovery(parent context.Context, token string) {
 	_ = h.sessions.Invalidate(ctx, token)
 }
 func (h *Handler) finishReplay(parent context.Context, in session.ReplayCompletion) error {
+	// A client disconnect must not cancel bookkeeping after a possible backend
+	// commit. Preserve correlation values while using a separate short deadline.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer cancel()
 	return h.replay.CompleteReplay(ctx, in)

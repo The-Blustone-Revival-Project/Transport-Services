@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // smoke-client is a synthetic protocol peer for the two-adapter Docker demo.
 // It prints outcomes only, never the negotiated keys or access token.
 package main

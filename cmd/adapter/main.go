@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // adapter hosts public transport; account and gameplay rules live in backends.
 package main
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package storage owns the SQLite database. Adapters use the private session API
 // instead of opening this file. Keys are encrypted with a mounted AES-GCM key.
 package storage

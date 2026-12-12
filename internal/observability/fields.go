@@ -1,7 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package observability
 
 import (
-	"blustone-transport/internal/session"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -9,10 +10,14 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"blustone-transport/internal/session"
 )
 
 type fieldsKey struct{}
 type fields struct {
+	// The outer summary and inner HTTP logger share these markers. They retain
+	// only allowlisted diagnostics, never request/response bodies or credentials.
 	sync.Mutex
 	session                    string
 	result                     int
@@ -38,8 +43,8 @@ func edit(r *http.Request, change func(*fields)) {
 	}
 }
 
-// SessionID is purpose-separated and keyed, never the token, protocol MAC or
-// storage token hash. The same context produces the same ID on every adapter.
+// Session attaches a purpose-separated, keyed pseudonym, never the token,
+// protocol MAC or storage hash. One context has the same ID on every adapter.
 func Session(r *http.Request, key []byte, token string) {
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte("blustone-observability-session-v1\x00"))
@@ -47,6 +52,8 @@ func Session(r *http.Request, key []byte, token string) {
 	id := hex.EncodeToString(mac.Sum(nil)[:16])
 	edit(r, func(f *fields) { f.session = id; f.rate = "disabled" })
 }
+
+// Rate records the admission decision; it does not enforce the quota itself.
 func Rate(r *http.Request, d session.RateDecision, err error) {
 	edit(r, func(f *fields) {
 		f.rate = "allowed"

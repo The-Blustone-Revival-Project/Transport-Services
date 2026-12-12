@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package adapter applies the PV wire protocol around explicit backend routes.
 // It does not implement player authentication or any game/account business API.
 package adapter
@@ -168,6 +170,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if route.Protected && !h.allowRate(w, r, ctx) {
 		return
 	}
+	// Ordering matters: authenticate first, preserve recovery access, check the
+	// aggregate quota, claim replay ownership, then perform backend side effects.
 	// Forward exact verified bytes: form ordering and escaping are not rewritten.
 	var claim session.ReplayCompletion
 	finished := false

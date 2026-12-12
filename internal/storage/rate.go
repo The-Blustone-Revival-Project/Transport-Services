@@ -1,10 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package storage
 
 import (
-	"blustone-transport/internal/session"
 	"context"
 	"errors"
 	"time"
+
+	"blustone-transport/internal/session"
 )
 
 type rateConfig struct {
@@ -20,7 +23,7 @@ func (s *SQLite) ConfigureRate(enabled bool, limit int, window time.Duration, co
 	if limit < 1 || limit > 100000 || window < time.Second || window > time.Hour || (code != 26 && code != 6 && code != 14) {
 		return errors.New("invalid rate policy")
 	}
-	s.rate = rateConfig{enabled, limit, window, code}
+	s.rate = rateConfig{enabled: enabled, limit: limit, window: window, code: code}
 	return nil
 }
 
@@ -48,6 +51,8 @@ func (s *SQLite) CheckRate(ctx context.Context, token string) (session.RateDecis
 		return out, err
 	}
 	if state == 2 {
+		// Recovery must remain deliverable even when this token has exhausted
+		// its quota. This also covers invalidation racing an earlier lookup.
 		out.Allowed = false
 		out.ResultCode = 3
 		return out, nil
@@ -57,6 +62,8 @@ func (s *SQLite) CheckRate(ctx context.Context, token string) (session.RateDecis
 		return out, err
 	}
 	var first int64
+	// Count and insert share the transaction and the service's single SQLite
+	// connection, so concurrent adapters cannot each admit the last free slot.
 	if err = tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(count),0),COALESCE(MIN(at_ms),0) FROM rate_events WHERE token_hash=? AND at_ms>?", hash, cutoff).Scan(&out.Count, &first); err != nil {
 		return out, err
 	}

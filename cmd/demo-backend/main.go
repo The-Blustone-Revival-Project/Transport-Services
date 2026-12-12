@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // demo-backend is synthetic development infrastructure, not a game server.
 package main
 

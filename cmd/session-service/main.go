@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // session-service owns shared transport keys behind the private mTLS API.
 package main
 

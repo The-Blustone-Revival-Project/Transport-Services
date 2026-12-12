@@ -43,6 +43,8 @@ Both application images run as a non-root user with a read-only root filesystem.
 
 If you are new to Go: `cmd` packages are executable entry points. `internal` packages are components restricted to this module. `go.mod`/`go.sum` pin dependencies; `_test.go` files contain tests.
 
+The [code tour](docs/code-tour.md) follows a request through authentication, rate admission, replay coordination, backend dispatch and logging, and explains the ownership and crash-recovery boundaries.
+
 ## Local development
 
 Use Go **1.26 or later**; Docker builds pin Go 1.27.4. SQLite uses the pure-Go `modernc.org/sqlite` driver, so ordinary builds need no C compiler.
@@ -91,14 +93,20 @@ Discovery is implemented by Platform-V, independently of transport. The adapter 
 
  Verified form bytes are forwarded unchanged, without transport credentials or arbitrary client headers. Backends enforce PVID/OTP authentication and world authorization through the centralized account service. That account endpoint is outside this repository's scope.
 
-Backends return either a full `result_code`/`ret_data` envelope or a JSON data value on a `response: "data"` route. Response shape and encryption are independent: both modes are signed and encrypted on protected routes. If response protection fails, only a generic error is returned; backend data is never sent as plaintext. Data-only mode always represents success; use envelope mode for business errors. The adapter applies response protection and never automatically retries ambiguous mutations. Backend timeouts return `PV_TIMEOUT` (6), connection failures `PV_CANNOT_CONNECT_SERVER` (25), and other backend failures `PV_HTTP_STATUS_5XX` (14). These use HTTP 200 with the normal protected envelope so the client can read the specific result code. See [compatibility notes](docs/protocol.md#backend-failure-compatibility-review) for the static review and remaining client tests.
+Backends return either a full `result_code`/`ret_data` envelope or a JSON data value on a `response: "data"` route. Response shape and encryption are independent: both modes are signed and encrypted on protected routes. If response protection fails, only a generic error is returned; backend data is never sent as plaintext. Data-only mode always represents success; use envelope mode for business errors. The adapter applies response protection and never automatically retries ambiguous mutations. On unguarded routes, backend timeouts return `PV_TIMEOUT` (6), connection failures `PV_CANNOT_CONNECT_SERVER` (25), and other backend failures `PV_HTTP_STATUS_5XX` (14). These use HTTP 200 with the normal protected envelope so the client can read the specific result code. Guarded uncertain outcomes instead require authenticated code 3 recovery; see [replay tracking](docs/replay.md). See [compatibility notes](docs/protocol.md#backend-failure-compatibility-review) for the static review and remaining client tests.
 
 Optional HTTPS listening and backend mTLS are supported. Each named backend can have its own client certificate and CA bundle through `backend_tls`; shared environment settings remain the fallback. See [per-backend TLS configuration](docs/configuration.md#per-backend-tls-and-partner-identities). Public TLS termination and load balancing remain infrastructure responsibilities. Shared-session access always requires mTLS.
 
 ## Review boundaries
 
-This implementation has passed native and Docker verification; see the [container test report](docs/docker-verification.md). [Protocol notes](docs/protocol.md) distinguish analyzed wire rules from restoration policies. Original-client acceptance remains to be tested. Bzip2 output, additional historical protocol variants and production certificate automation are not implemented. Responses support raw DEFLATE and gzip, both advertised by the analyzed client, or encrypted uncompressed bodies when neither is requested.
+This implementation has passed native and Docker verification; see the [container test report](docs/docker-verification.md). [Protocol notes](docs/protocol.md) distinguish analyzed wire rules from restoration policies. The instrumented client has exercised bootstrap and login recovery; active-gameplay acceptance awaits gameplay implementation. Bzip2 output, additional historical protocol variants and production certificate automation are not implemented. Responses support raw DEFLATE and gzip, both advertised by the analyzed client, or encrypted uncompressed bodies when neither is requested.
 
 The reference is [Online Services documentation v0.1.0](https://github.com/The-Blustone-Revival-Project/Online-Services/releases/tag/v0.1.0). This implementation is client-analysis-derived, not a clean-room claim. No copied client implementation or original binaries are included.
 
 Never commit real private keys, tokens, OTPs, persisted login credentials or captured player data. Tests and demo requests use synthetic data.
+
+## License
+
+Unless otherwise noted, this project's authored source code, tests, documentation and configuration are licensed under the **GNU General Public License, version 3 only** (`GPL-3.0-only`). See [LICENSE](LICENSE) for the full terms; application images also contain it at `/LICENSE`. The software is provided without warranty, as described there.
+
+Third-party dependencies and independently deployed images retain their own licenses; this grant does not relicense them. See the [analytics third-party license notes](docs/analytics.md#third-party-licenses) for Grafana, Loki and Alloy. No original client code or binaries are included under this license.

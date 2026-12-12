@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package sessionapi is the private mTLS transport-context interface. It is a
 // restoration API, not an endpoint called by the game client.
 package sessionapi

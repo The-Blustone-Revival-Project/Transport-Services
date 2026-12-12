@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package protocol implements the analyzed PV client transport, independently
 // of HTTP hosting and session storage. Legacy framing is a compatibility rule.
 package protocol
