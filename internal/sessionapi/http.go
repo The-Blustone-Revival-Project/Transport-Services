@@ -68,7 +68,10 @@ func fail(w http.ResponseWriter, status int, code string) {
 	reply(w, status, map[string]string{"error": code})
 }
 func decode(w http.ResponseWriter, r *http.Request, value any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	return decodeLimit(w, r, value, 4096)
+}
+func decodeLimit(w http.ResponseWriter, r *http.Request, value any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if d.Decode(value) != nil {
@@ -163,6 +166,41 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		}
 		w.WriteHeader(204)
 	}))
+	mux.HandleFunc("POST /v1/replays/begin", guard("replay", func(w http.ResponseWriter, r *http.Request) {
+		var in session.ReplayRequest
+		if !decode(w, r, &in) {
+			return
+		}
+		tracker, ok := store.(session.ReplayService)
+		if !ok {
+			fail(w, 503, "replay_unavailable")
+			return
+		}
+		out, err := tracker.BeginReplay(r.Context(), in)
+		if err != nil {
+			fail(w, 503, "replay_unavailable")
+			return
+		}
+		defer clear(out.Body)
+		reply(w, 200, out)
+	}))
+	mux.HandleFunc("POST /v1/replays/complete", guard("replay", func(w http.ResponseWriter, r *http.Request) {
+		var in session.ReplayCompletion
+		if !decodeLimit(w, r, &in, 12<<20) {
+			return
+		}
+		defer clear(in.Body)
+		tracker, ok := store.(session.ReplayService)
+		if !ok {
+			fail(w, 503, "replay_unavailable")
+			return
+		}
+		if tracker.CompleteReplay(r.Context(), in) != nil {
+			fail(w, 503, "replay_unavailable")
+			return
+		}
+		w.WriteHeader(204)
+	}))
 	mux.HandleFunc("GET /healthz", guard("health", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, map[string]string{"status": "ok"}) }))
 	mux.HandleFunc("GET /readyz", guard("health", func(w http.ResponseWriter, r *http.Request) {
 		if store.Ping(r.Context()) != nil {
@@ -171,7 +209,7 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		}
 		reply(w, 200, map[string]string{"status": "ready"})
 	}))
-	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true, "/v1/sessions/invalidate": true}, true, mux)
+	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true, "/v1/sessions/invalidate": true, "/v1/replays/begin": true, "/v1/replays/complete": true}, true, mux)
 }
 
 type Client struct {
@@ -224,8 +262,12 @@ func (c *Client) call(ctx context.Context, method, path string, input, output an
 		return errors.New("session service rejected request")
 	}
 	if output != nil {
-		b, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
-		if err != nil || len(b) > 4096 {
+		limit := int64(4096)
+		if path == "/v1/replays/begin" {
+			limit = 12 << 20
+		}
+		b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if err != nil || int64(len(b)) > limit {
 			return errors.New("invalid session response")
 		}
 		defer clear(b)
@@ -260,3 +302,12 @@ func (c *Client) Invalidate(ctx context.Context, token string) error {
 	}{token}, nil)
 }
 func (c *Client) Ping(ctx context.Context) error { return c.call(ctx, "GET", "/readyz", nil, nil) }
+
+func (c *Client) BeginReplay(ctx context.Context, in session.ReplayRequest) (session.ReplayResult, error) {
+	var out session.ReplayResult
+	err := c.call(ctx, "POST", "/v1/replays/begin", in, &out)
+	return out, err
+}
+func (c *Client) CompleteReplay(ctx context.Context, in session.ReplayCompletion) error {
+	return c.call(ctx, "POST", "/v1/replays/complete", in, nil)
+}

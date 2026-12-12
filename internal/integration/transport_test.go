@@ -55,7 +55,7 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	policy := sessionapi.Policy{"spiffe://blustone.local/adapter-a": {"create", "lookup", "revoke", "health"}, "spiffe://blustone.local/adapter-b": {"create", "lookup", "revoke", "health"}}
+	policy := sessionapi.Policy{"spiffe://blustone.local/adapter-a": {"create", "lookup", "revoke", "health", "replay"}, "spiffe://blustone.local/adapter-b": {"create", "lookup", "revoke", "health", "replay"}}
 	var policyMu sync.RWMutex
 	serverTLS, err := secure.Server(filepath.Join(certs, "session-service.crt"), filepath.Join(certs, "session-service.key"), filepath.Join(certs, "ca.crt"))
 	if err != nil {
@@ -112,10 +112,15 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 			t.Error("missing correlation ID")
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/large" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"result_code": 1, "ret_data": map[string]string{"message": "hello world", "padding": strings.Repeat("x", 128<<10)}})
+			return
+		}
 		_, _ = w.Write([]byte(`{"result_code":1,"ret_data":{"message":"hello world"}}`))
 	}))
 	defer backend.Close()
-	config := adapter.Config{Routes: []adapter.Route{{Path: "/demo/echo", Upstream: backend.URL, Response: "envelope"}}}
+	guard := true
+	config := adapter.Config{Routes: []adapter.Route{{Path: "/demo/echo", Upstream: backend.URL, Response: "envelope"}, {Path: "/demo/guard", Upstream: backend.URL, ReplayGuard: &guard}, {Path: "/demo/large", Upstream: backend.URL + "/large", ReplayGuard: &guard}}}
 	ah, err := adapter.New(config, aClient, logger, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -168,8 +173,8 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	send := func(origin, signature string) (int, []byte, error) {
-		r, e := http.NewRequest("POST", origin+"/demo/echo", bytes.NewReader(ciphertext))
+	sendPath := func(origin, path, signature string) (int, []byte, error) {
+		r, e := http.NewRequest("POST", origin+path, bytes.NewReader(ciphertext))
 		if e != nil {
 			return 0, nil, e
 		}
@@ -201,6 +206,7 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 		decoded, e := io.ReadAll(gz)
 		return resp.StatusCode, decoded, e
 	}
+	send := func(origin, signature string) (int, []byte, error) { return sendPath(origin, "/demo/echo", signature) }
 	mac := protocol.Sign(key[:], []byte(form))
 	if status, body, e := send(b.URL, mac); e != nil || status != 200 || !json.Valid(body) {
 		t.Fatalf("cross-adapter request failed: %d %v", status, e)
@@ -267,6 +273,35 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+	before = calls.Load()
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			origin := a.URL
+			if i%2 == 0 {
+				origin = b.URL
+			}
+			status, body, e := sendPath(origin, "/demo/guard", mac)
+			if e != nil || status != 200 || !bytes.Contains(body, []byte("hello world")) {
+				t.Errorf("guarded duplicate failed: %d %v", status, e)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if calls.Load() != before+1 {
+		t.Fatal("concurrent guarded duplicates reached backend more than once")
+	}
+	before = calls.Load()
+	for _, origin := range []string{a.URL, b.URL} {
+		status, body, e := sendPath(origin, "/demo/large", mac)
+		if e != nil || status != 200 || len(body) < 128<<10 {
+			t.Fatal("large cached response did not survive private API", e)
+		}
+	}
+	if calls.Load() != before+1 {
+		t.Fatal("large response duplicate dispatched")
+	}
 	// Invalidation is shared by both adapters; verified requests receive only
 	// an authenticated terminal error and must never reach the backend again.
 	if err = bClient.Invalidate(context.Background(), token); err == nil {

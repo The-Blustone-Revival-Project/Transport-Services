@@ -63,6 +63,9 @@ services:
       LISTEN_ADDR: :8443
       SQLITE_PATH: /data/sessions.db
       SESSION_TTL: 24h
+      REPLAY_CACHE_DURABLE: ${REPLAY_CACHE_DURABLE:-true}
+      REPLAY_CACHE_TTL: ${REPLAY_CACHE_TTL:-15m}
+      REPLAY_CACHE_MAX_BYTES: ${REPLAY_CACHE_MAX_BYTES:-67108864}
       STORAGE_KEY_FILE: /certs/storage.key
       MTLS_CERT_FILE: /certs/session.crt
       MTLS_KEY_FILE: /certs/session.key

@@ -22,6 +22,8 @@ import (
 // Handler authenticates public transport before any application request is sent.
 type Handler struct {
 	sessions                    session.Service
+	replay                      session.ReplayService
+	replayLease                 int
 	routes                      map[string]compiledRoute
 	client                      *http.Client
 	backendClients              map[string]*http.Client
@@ -51,6 +53,13 @@ func New(config Config, sessions session.Service, logger *slog.Logger, transport
 		return nil, err
 	}
 	h := &Handler{sessions: sessions, routes: routes, requestLimit: config.MaxRequestBytes, responseLimit: config.MaxResponseBytes, client: &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	h.replay, _ = sessions.(session.ReplayService)
+	h.replayLease = int((timeout+time.Second-1)/time.Second) + 10
+	for _, route := range routes {
+		if route.ReplayGuard && h.replay == nil {
+			return nil, errors.New("replay service required for guarded routes")
+		}
+	}
 	h.backendClients, err = backendClients(config, transport, timeout)
 	if err != nil {
 		return nil, err
@@ -154,9 +163,42 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Forward exact verified bytes: form ordering and escaping are not rewritten.
+	var claim session.ReplayCompletion
+	finished := false
+	if route.ReplayGuard {
+		var handled bool
+		scope := route.ReplayScope
+		if scope == "" {
+			scope = route.Upstream
+		}
+		claim, handled = h.beginReplay(w, r, ctx, scope, plaintext)
+		if handled {
+			return
+		}
+		// A cancellation or panic after claiming ownership must not silently lose
+		// the durable pending marker. Completion uses an independent short context.
+		defer func() {
+			if !finished {
+				claim.Uncertain = true
+				_ = h.finishReplay(claim)
+			}
+		}()
+	}
+	failBackend := func(code int) {
+		if route.ReplayGuard {
+			claim.Uncertain = true
+			if h.finishReplay(claim) != nil {
+				h.invalidateForRecovery(ctx.Token)
+			}
+			finished = true
+			h.respond(w, r, ctx, true, 200, failureEnvelope(3))
+			return
+		}
+		h.backendFailure(w, r, ctx, route.Protected, code)
+	}
 	request, err := http.NewRequestWithContext(r.Context(), "POST", route.Upstream, strings.NewReader(string(plaintext)))
 	if err != nil {
-		publicError(w, 500, resultServerFailure)
+		failBackend(resultServerFailure)
 		return
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -168,21 +210,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		h.backendFailure(w, r, ctx, route.Protected, classifyBackendError(err))
+		failBackend(classifyBackendError(err))
 		return
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		h.backendFailure(w, r, ctx, route.Protected, resultServerFailure)
+		failBackend(resultServerFailure)
 		return
 	}
 	result, err := io.ReadAll(io.LimitReader(response.Body, h.responseLimit+1))
 	if err != nil {
-		h.backendFailure(w, r, ctx, route.Protected, classifyBackendError(err))
+		failBackend(classifyBackendError(err))
 		return
 	}
 	if int64(len(result)) > h.responseLimit || !json.Valid(result) {
-		h.backendFailure(w, r, ctx, route.Protected, resultServerFailure)
+		failBackend(resultServerFailure)
 		return
 	}
 	defer clear(result)
@@ -194,14 +236,26 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		var envelope map[string]json.RawMessage
 		if json.Unmarshal(result, &envelope) != nil {
-			h.backendFailure(w, r, ctx, route.Protected, resultServerFailure)
+			failBackend(resultServerFailure)
 			return
 		}
 		var code int
 		if json.Unmarshal(envelope["result_code"], &code) != nil || len(envelope["ret_data"]) == 0 {
-			h.backendFailure(w, r, ctx, route.Protected, resultServerFailure)
+			failBackend(resultServerFailure)
 			return
 		}
+	}
+	if route.ReplayGuard {
+		claim.Body = result
+		if err = h.finishReplay(claim); err != nil {
+			// A lost completion acknowledgement is ambiguous, even if persistence
+			// succeeded. Attempt session invalidation; never send an uncached success.
+			h.invalidateForRecovery(ctx.Token)
+			finished = true
+			h.respond(w, r, ctx, true, 200, failureEnvelope(3))
+			return
+		}
+		finished = true
 	}
 	h.respond(w, r, ctx, route.Protected, 200, result)
 }

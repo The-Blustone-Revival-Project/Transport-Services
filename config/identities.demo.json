@@ -1,5 +1,5 @@
 {
-  "spiffe://blustone.local/adapter-a": ["create", "lookup", "revoke", "health"],
-  "spiffe://blustone.local/adapter-b": ["create", "lookup", "revoke", "health"],
+  "spiffe://blustone.local/adapter-a": ["create", "lookup", "revoke", "invalidate", "replay", "health"],
+  "spiffe://blustone.local/adapter-b": ["create", "lookup", "revoke", "invalidate", "replay", "health"],
   "spiffe://blustone.local/healthcheck": ["health"]
 }

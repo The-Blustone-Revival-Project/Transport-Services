@@ -23,7 +23,7 @@ The implementation follows client-analysis-derived documentation. Original resea
 - Missing/invalid contexts return HTTP 401/application code 3. Invalid input uses HTTP 400/code 2 (`PV_INVALID_PARAM`); method, path and size errors retain HTTP 405/404/413 with code 2. Session unavailability uses HTTP 503/code 14. Internal adapter failures use HTTP 500/code 14.
 - After request verification, backend failures return HTTP 200 with a normal protected application envelope: timeout/deadline (including body reads) code 6 (`PV_TIMEOUT`), DNS/dial failure code 25 (`PV_CANNOT_CONNECT_SERVER`), other backend failures code 14 (`PV_HTTP_STATUS_5XX`). The latter includes backend non-200 HTTP responses, TLS failures, interrupted responses, malformed JSON/envelopes and oversized bodies. `ret_data` is null. These mappings are restoration policy, not a claim about original server behavior.
 - The adapter never generates code 5 (`PV_INVALID_RESPONSE`). Valid backend envelopes, including a backend-supplied code 5, remain unchanged. No business failure is automatically retried.
-- No invented replay cache: transport permits valid concurrent or repeated requests. Mutation idempotency and player authorization belong to backends. Public ingress rate limits belong to infrastructure.
+- Replay tracking is explicitly enabled per route, off by default. Guarded exact duplicates share one dispatch and a cached logical response; uncertain outcomes require authenticated recovery. This is restoration behavior, not a claim about the original server. See [replay tracking](replay.md). Player authorization and transactional mutation still belong to backends. Public ingress rate limits belong to infrastructure.
 
 ## Acceptance boundaries
 

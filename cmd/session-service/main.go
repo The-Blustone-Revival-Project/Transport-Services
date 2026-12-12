@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"blustone-transport/internal/app"
@@ -41,6 +42,13 @@ func main() {
 		os.Exit(1)
 	}
 	defer store.Close()
+	durable, parseErr := strconv.ParseBool(app.Env("REPLAY_CACHE_DURABLE", "true"))
+	cacheTTL, ttlErr := app.Duration("REPLAY_CACHE_TTL", 15*time.Minute)
+	maxBytes, sizeErr := strconv.ParseInt(app.Env("REPLAY_CACHE_MAX_BYTES", "67108864"), 10, 64)
+	if parseErr != nil || ttlErr != nil || sizeErr != nil || store.ConfigureReplay(durable, cacheTTL, maxBytes) != nil {
+		logger.Error("configuration_error", "code", "invalid_replay_cache")
+		os.Exit(1)
+	}
 	tlsConfig, err := secure.Server(os.Getenv("MTLS_CERT_FILE"), os.Getenv("MTLS_KEY_FILE"), os.Getenv("MTLS_CA_FILE"))
 	if err != nil {
 		logger.Error("configuration_error", "code", "invalid_tls")

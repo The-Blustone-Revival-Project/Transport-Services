@@ -15,11 +15,13 @@ import (
 // Route selects an exact public path and its backend representation. Protected
 // is a pointer so omission means the safe default (true), rather than false.
 type Route struct {
-	Path      string `json:"path"`
-	Backend   string `json:"backend,omitempty"`
-	Upstream  string `json:"upstream,omitempty"` // optional exact destination override
-	Protected *bool  `json:"protected,omitempty"`
-	Response  string `json:"response,omitempty"` // defaults to envelope
+	ReplayScope string `json:"replay_scope,omitempty"`
+	ReplayGuard *bool  `json:"replay_guard,omitempty"`
+	Path        string `json:"path"`
+	Backend     string `json:"backend,omitempty"`
+	Upstream    string `json:"upstream,omitempty"` // optional exact destination override
+	Protected   *bool  `json:"protected,omitempty"`
+	Response    string `json:"response,omitempty"` // defaults to envelope
 }
 
 // Group expands a documented catalog name, or an explicit path subset, into
@@ -75,10 +77,12 @@ func (c *Config) ResolveFiles(directory string) {
 }
 
 type compiledRoute struct {
-	Backend   string
-	Upstream  string
-	Protected bool
-	Response  string
+	ReplayScope string
+	ReplayGuard bool
+	Backend     string
+	Upstream    string
+	Protected   bool
+	Response    string
 }
 
 func validDestination(raw string, origin bool) bool {
@@ -113,6 +117,18 @@ func compileRoutes(config Config) (map[string]compiledRoute, error) {
 		}
 		if route.Protected != nil {
 			result.Protected = *route.Protected
+		}
+		if route.ReplayGuard != nil {
+			result.ReplayGuard = *route.ReplayGuard
+		}
+		if len(route.ReplayScope) > 256 || strings.ContainsAny(route.ReplayScope, "\x00\r\n") {
+			return compiledRoute{}, errors.New("invalid replay scope")
+		}
+		if route.ReplayScope != "" {
+			result.ReplayScope = route.ReplayScope
+		}
+		if result.ReplayGuard && !result.Protected {
+			return compiledRoute{}, errors.New("replay guard requires protected transport")
 		}
 		if !result.Protected && route.Path != "/launcher/GetBaseInfo" {
 			return compiledRoute{}, errors.New("only discovery may use unprotected forwarding")

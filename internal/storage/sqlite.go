@@ -22,11 +22,12 @@ import (
 )
 
 type SQLite struct {
-	path string
-	db   *sql.DB
-	aead cipher.AEAD
-	ttl  time.Duration
-	now  func() time.Time
+	path   string
+	db     *sql.DB
+	aead   cipher.AEAD
+	ttl    time.Duration
+	now    func() time.Time
+	replay *replayCache
 }
 
 func Open(path string, master []byte, ttl time.Duration) (*SQLite, error) {
@@ -56,6 +57,9 @@ func Open(path string, master []byte, ttl time.Duration) (*SQLite, error) {
 		 created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
 		 generation INTEGER NOT NULL DEFAULT 1, revoked INTEGER NOT NULL DEFAULT 0)`,
 		"CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at)",
+		`CREATE TABLE IF NOT EXISTS replays (session_hash TEXT NOT NULL, fingerprint TEXT NOT NULL,
+		 state TEXT NOT NULL, owner TEXT NOT NULL, lease_until INTEGER NOT NULL,
+		 response_expires INTEGER NOT NULL, response BLOB, PRIMARY KEY(session_hash,fingerprint))`,
 	} {
 		if _, err = db.Exec(statement); err != nil {
 			db.Close()
@@ -73,6 +77,7 @@ func Open(path string, master []byte, ttl time.Duration) (*SQLite, error) {
 		return nil, err
 	}
 	s := &SQLite{path: path, db: db, aead: aead, ttl: ttl, now: time.Now}
+	_ = s.ConfigureReplay(true, 15*time.Minute, 64<<20)
 	// A persisted canary detects the wrong master key before serving requests.
 	if _, err = db.Exec("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value BLOB NOT NULL)"); err != nil {
 		db.Close()
@@ -158,6 +163,13 @@ func (s *SQLite) Lookup(ctx context.Context, token string) (session.Context, err
 	defer tx.Rollback()
 	now := s.now().UTC().Truncate(time.Second)
 	hash := tokenHash(token)
+	// After an adapter disappears, an expired dispatch lease makes the entire
+	// context recovery-only, including requests to unguarded routes. A pending
+	// operation is never taken over by another adapter.
+	if _, err = tx.ExecContext(ctx, `UPDATE sessions SET revoked=2 WHERE token_hash=? AND revoked=0
+	 AND EXISTS(SELECT 1 FROM replays WHERE session_hash=? AND state='pending' AND lease_until<=?)`, hash, hash, now.Unix()); err != nil {
+		return session.Context{}, err
+	}
 	var blob []byte
 	var created, expires int64
 	var generation uint64
@@ -211,8 +223,13 @@ func (s *SQLite) Purge(ctx context.Context) error {
 
 // PurgeExpired returns only a count, never token hashes or key material.
 func (s *SQLite) PurgeExpired(ctx context.Context) (int64, error) {
+	s.replay.Lock()
+	defer s.replay.Unlock()
 	result, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at<=?", s.now().Unix())
 	if err != nil {
+		return 0, err
+	}
+	if err = s.pruneReplay(ctx, s.now().Unix()); err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()

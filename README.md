@@ -4,6 +4,8 @@ Public protocol adapters and shared transport-session infrastructure for Bluston
 
 **Version 1.0.0** - [release notes and downloads](https://github.com/The-Blustone-Revival-Project/Transport-Services/releases/tag/v1.0.0). The Docker bundle runs prebuilt images without a Go installation; [release instructions](docs/releases/v1.0.0.md) explain loading images and generating local development credentials.
 
+The current source also includes **unreleased authenticated recovery and opt-in replay tracking**. Those features are not in the published v1.0.0 images.
+
 ## Start the Docker demonstration
 
 The demonstration runs **two independent adapters and one mTLS session service backed by SQLite**. Public routing/load balancing belongs to infrastructure. The same session works through either adapter without sticky sessions. Successful session lookups renew the configurable inactivity timeout (default 24 hours), keeping active play from hitting an absolute session-age limit.
@@ -63,6 +65,8 @@ docker build --build-arg COMMAND=session-service -t blustone-transport-session:l
 ## Connecting backends
 
 See [authenticated recovery](docs/recovery.md) for explicit session invalidation and protected code 3 responses.
+
+[Replay tracking](docs/replay.md) is available with explicit per-route opt-in. A shared SQLite dispatch ledger coordinates adapters; completed responses can use durable encrypted SQLite storage or shared-service memory. All default catalog routes remain unguarded until reviewed and enabled.
 
 Configure backend origins once in `ROUTES_FILE`, then assign documented route groups to them:
 
