@@ -162,6 +162,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.respond(w, r, ctx, route.Protected, 400, failureEnvelope(resultInvalidParam))
 		return
 	}
+	if route.Protected && !h.allowRate(w, r, ctx) {
+		return
+	}
 	// Forward exact verified bytes: form ordering and escaping are not rewritten.
 	var claim session.ReplayCompletion
 	finished := false
@@ -288,6 +291,9 @@ func (h *Handler) exchange(w http.ResponseWriter, r *http.Request, body []byte) 
 		defer clear(decoded)
 		if old.RecoveryRequired {
 			h.respond(w, r, old, true, 200, failureEnvelope(3))
+			return
+		}
+		if !h.allowRate(w, r, old) {
 			return
 		}
 		body = decoded

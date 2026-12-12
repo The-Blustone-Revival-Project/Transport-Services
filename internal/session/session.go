@@ -12,6 +12,7 @@ import (
 var ErrNotFound = errors.New("transport context unavailable")
 
 type Context struct {
+	RateLimitEnabled bool      `json:"rate_limit_enabled,omitempty"`
 	RecoveryRequired bool      `json:"recovery_required,omitempty"`
 	Token            string    `json:"token"`
 	Key              []byte    `json:"key"`

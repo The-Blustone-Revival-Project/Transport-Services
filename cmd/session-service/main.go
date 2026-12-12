@@ -50,6 +50,14 @@ func main() {
 		os.Exit(1)
 	}
 	tlsConfig, err := secure.Server(os.Getenv("MTLS_CERT_FILE"), os.Getenv("MTLS_KEY_FILE"), os.Getenv("MTLS_CA_FILE"))
+	enabled, rateBoolErr := strconv.ParseBool(app.Env("RATE_LIMIT_ENABLED", "false"))
+	requests, rateCountErr := strconv.Atoi(app.Env("RATE_LIMIT_REQUESTS", "100"))
+	window, rateWindowErr := app.Duration("RATE_LIMIT_WINDOW", time.Minute)
+	code, rateCodeErr := strconv.Atoi(app.Env("RATE_LIMIT_RESULT_CODE", "26"))
+	if rateBoolErr != nil || rateCountErr != nil || rateWindowErr != nil || rateCodeErr != nil || store.ConfigureRate(enabled, requests, window, code) != nil {
+		logger.Error("configuration_error", "code", "invalid_rate_limit")
+		os.Exit(1)
+	}
 	if err != nil {
 		logger.Error("configuration_error", "code", "invalid_tls")
 		os.Exit(1)

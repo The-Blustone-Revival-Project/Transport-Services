@@ -28,6 +28,7 @@ type SQLite struct {
 	ttl    time.Duration
 	now    func() time.Time
 	replay *replayCache
+	rate   rateConfig
 }
 
 func Open(path string, master []byte, ttl time.Duration) (*SQLite, error) {
@@ -57,6 +58,8 @@ func Open(path string, master []byte, ttl time.Duration) (*SQLite, error) {
 		 created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
 		 generation INTEGER NOT NULL DEFAULT 1, revoked INTEGER NOT NULL DEFAULT 0)`,
 		"CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at)",
+		`CREATE TABLE IF NOT EXISTS rate_events(token_hash TEXT NOT NULL, at_ms INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(token_hash,at_ms))`,
+		"CREATE INDEX IF NOT EXISTS rate_events_time ON rate_events(at_ms)",
 		`CREATE TABLE IF NOT EXISTS replays (session_hash TEXT NOT NULL, fingerprint TEXT NOT NULL,
 		 state TEXT NOT NULL, owner TEXT NOT NULL, lease_until INTEGER NOT NULL,
 		 response_expires INTEGER NOT NULL, response BLOB, PRIMARY KEY(session_hash,fingerprint))`,
@@ -78,6 +81,7 @@ func Open(path string, master []byte, ttl time.Duration) (*SQLite, error) {
 	}
 	s := &SQLite{path: path, db: db, aead: aead, ttl: ttl, now: time.Now}
 	_ = s.ConfigureReplay(true, 15*time.Minute, 64<<20)
+	_ = s.ConfigureRate(false, 100, time.Minute, 26)
 	// A persisted canary detects the wrong master key before serving requests.
 	if _, err = db.Exec("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value BLOB NOT NULL)"); err != nil {
 		db.Close()
@@ -200,7 +204,7 @@ func (s *SQLite) Lookup(ctx context.Context, token string) (session.Context, err
 		clear(key)
 		return session.Context{}, err
 	}
-	return session.Context{Token: token, Key: key, CreatedAt: time.Unix(created, 0).UTC(), ExpiresAt: time.Unix(expires, 0).UTC(), Generation: generation, RecoveryRequired: state == 2}, nil
+	return session.Context{Token: token, Key: key, CreatedAt: time.Unix(created, 0).UTC(), ExpiresAt: time.Unix(expires, 0).UTC(), Generation: generation, RecoveryRequired: state == 2, RateLimitEnabled: s.rate.enabled}, nil
 }
 
 // Invalidate retains the key only to authenticate a terminal response. It never
@@ -230,6 +234,9 @@ func (s *SQLite) PurgeExpired(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	if err = s.pruneReplay(ctx, s.now().Unix()); err != nil {
+		return 0, err
+	}
+	if _, err = s.db.ExecContext(ctx, "DELETE FROM rate_events WHERE token_hash NOT IN (SELECT token_hash FROM sessions) OR at_ms<=?", s.now().Add(-s.rate.window).UnixMilli()); err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()

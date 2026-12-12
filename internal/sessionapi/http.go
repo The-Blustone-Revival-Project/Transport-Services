@@ -184,6 +184,25 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		defer clear(out.Body)
 		reply(w, 200, out)
 	}))
+	mux.HandleFunc("POST /v1/sessions/rate", guard("rate", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Token string `json:"token"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		rate, ok := store.(session.RateService)
+		if !ok {
+			fail(w, 503, "rate_unavailable")
+			return
+		}
+		out, err := rate.CheckRate(r.Context(), in.Token)
+		if err != nil {
+			fail(w, 503, "rate_unavailable")
+			return
+		}
+		reply(w, 200, out)
+	}))
 	mux.HandleFunc("POST /v1/replays/complete", guard("replay", func(w http.ResponseWriter, r *http.Request) {
 		var in session.ReplayCompletion
 		if !decodeLimit(w, r, &in, 12<<20) {
@@ -209,7 +228,7 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		}
 		reply(w, 200, map[string]string{"status": "ready"})
 	}))
-	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true, "/v1/sessions/invalidate": true, "/v1/replays/begin": true, "/v1/replays/complete": true}, true, mux)
+	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true, "/v1/sessions/invalidate": true, "/v1/sessions/rate": true, "/v1/replays/begin": true, "/v1/replays/complete": true}, true, mux)
 }
 
 type Client struct {
@@ -302,6 +321,14 @@ func (c *Client) Invalidate(ctx context.Context, token string) error {
 	}{token}, nil)
 }
 func (c *Client) Ping(ctx context.Context) error { return c.call(ctx, "GET", "/readyz", nil, nil) }
+
+func (c *Client) CheckRate(ctx context.Context, token string) (session.RateDecision, error) {
+	var out session.RateDecision
+	err := c.call(ctx, "POST", "/v1/sessions/rate", struct {
+		Token string `json:"token"`
+	}{token}, &out)
+	return out, err
+}
 
 func (c *Client) BeginReplay(ctx context.Context, in session.ReplayRequest) (session.ReplayResult, error) {
 	var out session.ReplayResult

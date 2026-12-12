@@ -64,6 +64,8 @@ docker build --build-arg COMMAND=session-service -t blustone-transport-session:l
 
 ## Connecting backends
 
+[Aggregate token rate limits](docs/rate-limits.md) are configurable and disabled by default.
+
 See [authenticated recovery](docs/recovery.md) for explicit session invalidation and protected code 3 responses.
 
 [Replay tracking](docs/replay.md) is available with explicit per-route opt-in. A shared SQLite dispatch ledger coordinates adapters; completed responses can use durable encrypted SQLite storage or shared-service memory. All default catalog routes remain unguarded until reviewed and enabled.

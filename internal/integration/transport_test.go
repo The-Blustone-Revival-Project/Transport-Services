@@ -346,6 +346,28 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 	if status, _, e := send(b.URL, mac); e != nil || status != 401 {
 		t.Fatal("revoked token accepted")
 	}
+	// Rate policy is centrally advertised in lookup, and its private operation
+	// requires independent certificate authorization before it can consume quota.
+	rateToken := rekeyResponse.Header.Get("PV-AccessToken")
+	if _, e := bClient.CheckRate(context.Background(), rateToken); e == nil {
+		t.Fatal("rate operation authorized without permission")
+	}
+	policyMu.Lock()
+	policy["spiffe://blustone.local/adapter-b"] = append(policy["spiffe://blustone.local/adapter-b"], "rate")
+	policyMu.Unlock()
+	if e := store.ConfigureRate(true, 1, time.Minute, 26); e != nil {
+		t.Fatal(e)
+	}
+	lookup, e := bClient.Lookup(context.Background(), rateToken)
+	if e != nil || !lookup.RateLimitEnabled {
+		t.Fatal("rate policy not advertised", e)
+	}
+	for i := 0; i < 2; i++ {
+		decision, e := bClient.CheckRate(context.Background(), rateToken)
+		if e != nil || decision.Allowed != (i == 0) {
+			t.Fatal("private rate decision failed", e)
+		}
+	}
 	logs.mu.Lock()
 	text := logs.Buffer.String()
 	logs.mu.Unlock()
