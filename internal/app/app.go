@@ -65,6 +65,14 @@ func Duration(name string, fallback time.Duration) (time.Duration, error) {
 }
 
 func Run(ctx context.Context, server *http.Server, tlsEnabled bool, logger *slog.Logger) error {
+	interval, err := Duration("LOG_SUMMARY_INTERVAL", time.Minute)
+	if err != nil {
+		return err
+	}
+	summary := observability.NewSummary(logger)
+	server.Handler = summary.Wrap(server.Handler)
+	go summary.Run(ctx, interval)
+	defer summary.Emit()
 	server.ReadHeaderTimeout = 5 * time.Second
 	server.ReadTimeout = 20 * time.Second
 	if server.WriteTimeout == 0 {

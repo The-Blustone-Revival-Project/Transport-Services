@@ -1,0 +1,78 @@
+# Optional overlay: docker compose -f compose.yaml -f compose.analytics.yaml --profile analytics up -d
+services:
+  loki:
+    image: grafana/loki:3.7.11
+    profiles: [analytics]
+    command: [-config.file=/etc/loki/config.yaml]
+    volumes:
+      - ./analytics/loki.yaml:/etc/loki/config.yaml:ro
+      - loki-data:/loki
+    networks: [monitoring]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: {driver: local, options: {max-size: 10m, max-file: "3"}}
+
+  alloy:
+    image: grafana/alloy:v1.22.1
+    profiles: [analytics]
+    user: "473:473"
+    group_add: ["${DOCKER_GID:-0}"]
+    command: [run, --disable-reporting, --storage.path=/var/lib/alloy/data, --server.http.listen-addr=0.0.0.0:12345, /etc/alloy/config.alloy]
+    environment:
+      TRANSPORT_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-blustone-transport}
+    volumes:
+      - ./analytics/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-data:/var/lib/alloy/data
+    networks: [monitoring]
+    depends_on: [loki]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: {driver: local, options: {max-size: 10m, max-file: "3"}}
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    profiles: [analytics]
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_LOG_MODE: console
+    secrets: [grafana_admin_password]
+    volumes:
+      - ./analytics/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./analytics/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks: [monitoring, dashboard]
+    depends_on: [loki]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: {driver: local, options: {max-size: 10m, max-file: "3"}}
+
+secrets:
+  grafana_admin_password:
+    file: ./.secrets/grafana-admin-password
+
+networks:
+  monitoring:
+    internal: true
+  dashboard:
+
+volumes:
+  loki-data:
+  alloy-data:
+  grafana-data:

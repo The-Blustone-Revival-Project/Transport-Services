@@ -72,6 +72,7 @@ func New(config Config, sessions session.Service, logger *slog.Logger, transport
 }
 
 func publicError(w http.ResponseWriter, status, code int) {
+	observability.Result(w, code)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
@@ -145,7 +146,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer clear(plaintext)
+		observability.Session(r, ctx.Key, ctx.Token)
 		if ctx.RecoveryRequired {
+			observability.Recovery(r)
 			h.respond(w, r, ctx, true, 200, failureEnvelope(3))
 			return
 		}
@@ -183,15 +186,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if !finished {
 				claim.Uncertain = true
-				_ = h.finishReplay(claim)
+				_ = h.finishReplay(r.Context(), claim)
 			}
 		}()
 	}
 	failBackend := func(code int) {
 		if route.ReplayGuard {
 			claim.Uncertain = true
-			if h.finishReplay(claim) != nil {
-				h.invalidateForRecovery(ctx.Token)
+			if h.finishReplay(r.Context(), claim) != nil {
+				h.invalidateForRecovery(r.Context(), ctx.Token)
 			}
 			finished = true
 			h.respond(w, r, ctx, true, 200, failureEnvelope(3))
@@ -211,17 +214,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if specific := h.backendClients[route.Backend]; specific != nil {
 		client = specific
 	}
+	backendStart := time.Now()
 	response, err := client.Do(request)
 	if err != nil {
+		observability.BackendDuration(r, time.Since(backendStart))
 		failBackend(classifyBackendError(err))
 		return
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		observability.BackendDuration(r, time.Since(backendStart))
 		failBackend(resultServerFailure)
 		return
 	}
 	result, err := io.ReadAll(io.LimitReader(response.Body, h.responseLimit+1))
+	observability.BackendDuration(r, time.Since(backendStart))
 	if err != nil {
 		failBackend(classifyBackendError(err))
 		return
@@ -250,15 +257,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if route.ReplayGuard {
 		claim.Body = result
-		if err = h.finishReplay(claim); err != nil {
+		if err = h.finishReplay(r.Context(), claim); err != nil {
 			// A lost completion acknowledgement is ambiguous, even if persistence
 			// succeeded. Attempt session invalidation; never send an uncached success.
-			h.invalidateForRecovery(ctx.Token)
+			h.invalidateForRecovery(r.Context(), ctx.Token)
 			finished = true
 			h.respond(w, r, ctx, true, 200, failureEnvelope(3))
 			return
 		}
 		finished = true
+		observability.Replay(r, "completed")
 	}
 	h.respond(w, r, ctx, route.Protected, 200, result)
 }
@@ -289,7 +297,9 @@ func (h *Handler) exchange(w http.ResponseWriter, r *http.Request, body []byte) 
 			return
 		}
 		defer clear(decoded)
+		observability.Session(r, old.Key, old.Token)
 		if old.RecoveryRequired {
+			observability.Recovery(r)
 			h.respond(w, r, old, true, 200, failureEnvelope(3))
 			return
 		}
@@ -321,10 +331,20 @@ func (h *Handler) exchange(w http.ResponseWriter, r *http.Request, body []byte) 
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("PV-AccessToken", ctx.Token)
 	w.Header().Set("PV-Signature", protocol.Sign(key, response))
+	observability.Result(w, 1)
 	_, _ = w.Write(response)
 }
 
 func (h *Handler) respond(w http.ResponseWriter, r *http.Request, ctx session.Context, protected bool, status int, body []byte) {
+	var envelope struct {
+		Code *int `json:"result_code"`
+	}
+	if json.Unmarshal(body, &envelope) == nil && envelope.Code != nil {
+		observability.Result(w, *envelope.Code)
+		if *envelope.Code == 3 {
+			observability.Replay(r, "recovery")
+		}
+	}
 	if !protected {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)

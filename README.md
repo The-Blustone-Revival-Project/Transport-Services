@@ -4,7 +4,7 @@ Public protocol adapters and shared transport-session infrastructure for Bluston
 
 **Version 1.0.0** - [release notes and downloads](https://github.com/The-Blustone-Revival-Project/Transport-Services/releases/tag/v1.0.0). The Docker bundle runs prebuilt images without a Go installation; [release instructions](docs/releases/v1.0.0.md) explain loading images and generating local development credentials.
 
-The current source also includes **unreleased authenticated recovery and opt-in replay tracking**. Those features are not in the published v1.0.0 images.
+The current source also includes **unreleased authenticated recovery, opt-in replay tracking, configurable rate limits and enhanced logging/analytics**. Those features are not in the published v1.0.0 images.
 
 ## Start the Docker demonstration
 
@@ -63,6 +63,8 @@ docker build --build-arg COMMAND=session-service -t blustone-transport-session:l
 ```
 
 ## Connecting backends
+
+[Logging and optional analytics](docs/analytics.md) provides per-request JSON logs, periodic service summaries and an optional Grafana/Loki/Alloy Docker overlay. Basic logs work with no analytics installation.
 
 [Aggregate token rate limits](docs/rate-limits.md) are configurable and disabled by default.
 

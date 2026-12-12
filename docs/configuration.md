@@ -105,7 +105,7 @@ Limits default to 1 MiB/request, 8 MiB/response, configurable from 256 bytes to 
 | `HEALTH_CERT_FILE`, `HEALTH_KEY_FILE` | Dedicated health-client identity; defaults to MTLS cert/key settings |
 | `LOG_LEVEL`, `INSTANCE_ID` | `info`, `session-service` |
 
-Each adapter certificate has exactly one URI SAN, registered in the policy. A CA signature alone is not authorization. Operations are `create`, `lookup`, `revoke`, `invalidate`, `replay`, `rate` and `health`; see `config/identities.demo.json`. Game-server identities must not have transport-context permissions. See [replay tracking](replay.md) for per-route `replay_guard` opt-in and session-service cache durability, TTL and size settings, and [aggregate rate limits](rate-limits.md) for the disabled-by-default token quota.
+Each adapter certificate has exactly one URI SAN, registered in the policy. A CA signature alone is not authorization. Operations are `create`, `lookup`, `revoke`, `invalidate`, `replay`, `rate` and `health`; see `config/identities.demo.json`. Game-server identities must not have transport-context permissions. See [replay tracking](replay.md) for per-route `replay_guard` opt-in and session-service cache durability, TTL and size settings, [aggregate rate limits](rate-limits.md) for the disabled-by-default token quota, and [logging/analytics](analytics.md) for `LOG_SUMMARY_INTERVAL` and the optional monitoring overlay.
 
 The policy is reread for every request; read/parse failures deny access. Removing an identity denies subsequent requests on existing connections too. For atomic policy updates, mount a directory: renaming a singly mounted host file can leave its old inode mounted. Certificates/CA bundles are loaded at startup and renewed by restarting the affected service.
 

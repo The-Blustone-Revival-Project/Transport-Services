@@ -49,7 +49,6 @@ func main() {
 		logger.Error("configuration_error", "code", "invalid_replay_cache")
 		os.Exit(1)
 	}
-	tlsConfig, err := secure.Server(os.Getenv("MTLS_CERT_FILE"), os.Getenv("MTLS_KEY_FILE"), os.Getenv("MTLS_CA_FILE"))
 	enabled, rateBoolErr := strconv.ParseBool(app.Env("RATE_LIMIT_ENABLED", "false"))
 	requests, rateCountErr := strconv.Atoi(app.Env("RATE_LIMIT_REQUESTS", "100"))
 	window, rateWindowErr := app.Duration("RATE_LIMIT_WINDOW", time.Minute)
@@ -58,6 +57,8 @@ func main() {
 		logger.Error("configuration_error", "code", "invalid_rate_limit")
 		os.Exit(1)
 	}
+	logger.Info("transport_policy", "rate_limit_enabled", enabled, "rate_limit_requests", requests, "rate_window_ms", window.Milliseconds(), "rate_limit_result_code", code, "replay_cache_durable", durable, "replay_cache_ttl_ms", cacheTTL.Milliseconds(), "replay_cache_max_bytes", maxBytes)
+	tlsConfig, err := secure.Server(os.Getenv("MTLS_CERT_FILE"), os.Getenv("MTLS_KEY_FILE"), os.Getenv("MTLS_CA_FILE"))
 	if err != nil {
 		logger.Error("configuration_error", "code", "invalid_tls")
 		os.Exit(1)

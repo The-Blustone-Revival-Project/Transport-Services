@@ -7,6 +7,8 @@ x-logging: &logging
     max-file: "3"
 
 x-adapter: &adapter
+  labels:
+    observability.collect: "true"
   image: blustone-transport-adapter:${TRANSPORT_VERSION:-local}
   build:
     context: .
@@ -53,6 +55,8 @@ services:
     logging: *logging
 
   session-service:
+    labels:
+      observability.collect: "true"
     image: blustone-transport-session:${TRANSPORT_VERSION:-local}
     build:
       context: .
@@ -60,6 +64,7 @@ services:
         COMMAND: session-service
     environment:
       INSTANCE_ID: session-1
+      LOG_SUMMARY_INTERVAL: ${LOG_SUMMARY_INTERVAL:-1m}
       LISTEN_ADDR: :8443
       SQLITE_PATH: /data/sessions.db
       SESSION_TTL: 24h
@@ -103,6 +108,7 @@ services:
     ports: ["127.0.0.1:8081:8080"]
     environment:
       INSTANCE_ID: adapter-a
+      LOG_SUMMARY_INTERVAL: ${LOG_SUMMARY_INTERVAL:-1m}
       ROUTES_FILE: /config/routes.json
       SESSION_URL: https://session-service:8443
       MTLS_CERT_FILE: /certs/client.crt
@@ -119,6 +125,7 @@ services:
     ports: ["127.0.0.1:8082:8080"]
     environment:
       INSTANCE_ID: adapter-b
+      LOG_SUMMARY_INTERVAL: ${LOG_SUMMARY_INTERVAL:-1m}
       ROUTES_FILE: /config/routes.json
       SESSION_URL: https://session-service:8443
       MTLS_CERT_FILE: /certs/client.crt
@@ -131,6 +138,8 @@ services:
       - ./.secrets/ca.crt:/certs/ca.crt:ro
 
   demo-backend:
+    labels:
+      observability.collect: "true"
     image: blustone-transport-demo:${TRANSPORT_VERSION:-local}
     build:
       context: .

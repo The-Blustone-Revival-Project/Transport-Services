@@ -25,6 +25,8 @@ func RequestID(r *http.Request, trust bool) string {
 type response struct {
 	http.ResponseWriter
 	status int
+	bytes  int64
+	fields *fields
 }
 
 func (w *response) WriteHeader(status int) {
@@ -37,18 +39,21 @@ func (w *response) Write(b []byte) (int, error) {
 	if w.status == 0 {
 		w.WriteHeader(200)
 	}
-	return w.ResponseWriter.Write(b)
+	n, err := w.ResponseWriter.Write(b)
+	w.bytes += int64(n)
+	return n, err
 }
 
 // Known routes only: raw URLs, query strings, bodies and credentials are never
 // included. Debug verbosity does not relax this allowlist.
 func HTTP(log *slog.Logger, routes map[string]bool, trustID bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r, f := withFields(r)
 		id := RequestID(r, trustID)
 		r.Header.Set("X-Request-ID", id)
 		w.Header().Set("X-Request-ID", id)
 		start := time.Now()
-		rw := &response{ResponseWriter: w}
+		rw := &response{ResponseWriter: w, fields: f}
 		defer func() {
 			if recover() != nil {
 				http.Error(rw, "internal error", 500)
@@ -60,7 +65,19 @@ func HTTP(log *slog.Logger, routes map[string]bool, trustID bool, next http.Hand
 			if routes[r.URL.Path] {
 				route = r.URL.Path
 			}
-			log.Info("http_request", "request_id", id, "route", route, "method", r.Method, "status", rw.status, "duration_ms", time.Since(start).Milliseconds())
+			status := rw.status
+			if status == 0 {
+				status = 200
+			}
+			method := r.Method
+			switch method {
+			case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS":
+			default:
+				method = "other"
+			}
+			attrs := []any{"schema_version", 1, "request_id", id, "route", route, "method", method, "status", status, "duration_ms", time.Since(start).Milliseconds(), "request_bytes", r.ContentLength, "response_bytes", rw.bytes}
+			attrs = append(attrs, f.attributes()...)
+			log.Info("http_request", attrs...)
 		}()
 		next.ServeHTTP(rw, r)
 	})

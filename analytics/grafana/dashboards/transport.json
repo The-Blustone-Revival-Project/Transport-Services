@@ -1,0 +1,63 @@
+{
+  "uid": "blustone-transport",
+  "title": "Blustone Transport",
+  "tags": ["blustone", "transport"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {"from": "now-1h", "to": "now"},
+  "panels": [
+    {
+      "id": 1, "title": "Requests per second", "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "loki", "uid": "transport-loki"},
+      "targets": [{"refId": "A", "expr": "sum by (service_name) (rate({job=\"blustone-transport\"} | json | msg=\"http_request\" [1m]))", "legendFormat": "{{service_name}}"}]
+    },
+    {
+      "id": 2, "title": "95th percentile request latency (ms)", "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "loki", "uid": "transport-loki"},
+      "fieldConfig": {"defaults": {"unit": "ms"}},
+      "targets": [{"refId": "A", "expr": "quantile_over_time(0.95, {job=\"blustone-transport\"} | json | msg=\"http_request\" | unwrap duration_ms | __error__=\"\" [5m]) by (service_name)", "legendFormat": "{{service_name}}"}]
+    },
+    {
+      "id": 3, "title": "Application errors per second", "type": "timeseries",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "loki", "uid": "transport-loki"},
+      "targets": [{"refId": "A", "expr": "sum by (result_code) (rate({job=\"blustone-transport\"} | json | msg=\"http_request\" | result_code > 1 | __error__=\"\" [1m]))", "legendFormat": "code {{result_code}}"}]
+    },
+    {
+      "id": 4, "title": "Rate-limit decisions per second", "type": "timeseries",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "loki", "uid": "transport-loki"},
+      "targets": [{"refId": "A", "expr": "sum by (rate_limit) (rate({job=\"blustone-transport\"} | json | msg=\"http_request\" | authenticated=\"true\" [1m]))", "legendFormat": "{{rate_limit}}"}]
+    },
+    {
+      "id": 5, "title": "Replay outcomes per second", "type": "timeseries",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "loki", "uid": "transport-loki"},
+      "targets": [{"refId": "A", "expr": "sum by (replay) (rate({job=\"blustone-transport\"} | json | msg=\"http_request\" | replay!=\"disabled\" [1m]))", "legendFormat": "{{replay}}"}]
+    },
+    {
+      "id": 6, "title": "Busiest sessions: requests in last minute", "type": "timeseries",
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "loki", "uid": "transport-loki"},
+      "targets": [{"refId": "A", "expr": "topk(10, sum by (session_id) (count_over_time({job=\"blustone-transport\"} | json | msg=\"http_request\" | authenticated=\"true\" | session_id!=\"\" [1m])))", "legendFormat": "{{session_id}}"}]
+    },
+    {
+      "id": 7, "title": "Request diagnostics", "type": "logs",
+      "gridPos": {"x": 0, "y": 24, "w": 24, "h": 10},
+      "datasource": {"type": "loki", "uid": "transport-loki"},
+      "targets": [{"refId": "A", "expr": "{job=\"blustone-transport\"} | json | msg=\"http_request\""}],
+      "options": {"showTime": true, "wrapLogMessage": true, "sortOrder": "Descending"}
+    },
+    {
+      "id": 8, "title": "Service summaries and lifecycle", "type": "logs",
+      "gridPos": {"x": 0, "y": 34, "w": 24, "h": 10},
+      "datasource": {"type": "loki", "uid": "transport-loki"},
+      "targets": [{"refId": "A", "expr": "{job=\"blustone-transport\"} | json | msg!=\"http_request\""}],
+      "options": {"showTime": true, "wrapLogMessage": true, "sortOrder": "Descending"}
+    }
+  ]
+}
