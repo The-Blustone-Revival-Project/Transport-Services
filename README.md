@@ -110,3 +110,6 @@ Never commit real private keys, tokens, OTPs, persisted login credentials or cap
 Unless otherwise noted, this project's authored source code, tests, documentation and configuration are licensed under the **GNU General Public License, version 3 only** (`GPL-3.0-only`). See [LICENSE](LICENSE) for the full terms; application images also contain it at `/LICENSE`. The software is provided without warranty, as described there.
 
 Third-party dependencies and independently deployed images retain their own licenses; this grant does not relicense them. See the [analytics third-party license notes](docs/analytics.md#third-party-licenses) for Grafana, Loki and Alloy. No original client code or binaries are included under this license.
+
+
+Platform-V discovery is available through [config/routes.platformv.json](config/routes.platformv.json) and `compose.platformv.yaml`. Use the matching PV `compose.transport.yaml` on the shared `blustone-platformv-internal` network, with compatible adapter/backend mTLS certificates. Discovery preserves the PV envelope, is unprotected before key exchange, and has replay guard explicitly disabled. Guest registration stays guarded and Login stays unguarded. See the PV discovery guide for operator configuration.

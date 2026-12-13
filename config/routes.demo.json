@@ -12,7 +12,8 @@
       "path": "/launcher/GetBaseInfo",
       "backend": "platform",
       "protected": false,
-      "response": "envelope"
+      "response": "envelope",
+      "replay_guard": false
     },
     {
       "path": "/demo/echo",

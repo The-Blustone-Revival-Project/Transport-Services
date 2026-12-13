@@ -1,0 +1,14 @@
+# Use with compose.yaml after creating blustone-platformv-internal.
+services:
+  adapter-a:
+    networks: [default, platformv]
+    volumes:
+      - ./config/routes.platformv.json:/config/routes.json:ro
+  adapter-b:
+    networks: [default, platformv]
+    volumes:
+      - ./config/routes.platformv.json:/config/routes.json:ro
+networks:
+  platformv:
+    external: true
+    name: blustone-platformv-internal

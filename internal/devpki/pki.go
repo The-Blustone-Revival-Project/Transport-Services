@@ -82,7 +82,7 @@ func Generate(dir string) error {
 	if err = write("ca.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: caDER})); err != nil {
 		return err
 	}
-	for _, name := range []string{"session-service", "accounts", "adapter-a", "adapter-b", "healthcheck", "untrusted-adapter"} {
+	for _, name := range []string{"session-service", "accounts", "adapter-a", "adapter-b", "natara", "discovery", "healthcheck", "untrusted-adapter"} {
 		key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if e != nil {
 			return e

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add the private-network Platform-V deployment profile with discovery envelope preservation and replay guard explicitly disabled before key exchange.
+- Retain guarded guest registration and unguarded account login.
+- Generate separate Natara/discovery development identities and test the published route profiles.
+
 ## 1.0.0 - 2026-12-06
 
 First published Transport Services release.

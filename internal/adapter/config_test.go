@@ -4,10 +4,13 @@ package adapter
 
 import (
 	"blustone-transport/internal/routecatalog"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -89,5 +92,32 @@ func TestDiscoveryForwardingHasNoSessionDependency(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != 200 || w.Body.String() != response || w.Header().Get("PV-Signature") != "" {
 		t.Fatal("discovery response changed", w.Code, w.Body.String())
+	}
+}
+
+func TestPublishedDiscoveryRoutes(t *testing.T) {
+	for _, file := range []string{"routes.demo.json", "routes.platformv.json"} {
+		body, e := os.ReadFile(filepath.Join("..", "..", "config", file))
+		if e != nil {
+			t.Fatal(e)
+		}
+		var cfg Config
+		if e = json.Unmarshal(body, &cfg); e != nil {
+			t.Fatal(e)
+		}
+		routes, e := compileRoutes(cfg)
+		if e != nil {
+			t.Fatal(e)
+		}
+		d := routes["/launcher/GetBaseInfo"]
+		if d.Protected || d.ReplayGuard || d.Response != "envelope" {
+			t.Fatal("incorrect pre-session discovery configuration")
+		}
+		if !routes["/v2/account/RegisterGuest"].ReplayGuard || routes["/v2/account/Login"].ReplayGuard {
+			t.Fatal("account replay policies changed")
+		}
+		if file == "routes.platformv.json" && d.Upstream != "https://accounts:8090/launcher/GetBaseInfo" {
+			t.Fatal("wrong discovery backend")
+		}
 	}
 }
