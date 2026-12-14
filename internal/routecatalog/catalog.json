@@ -3,11 +3,9 @@
   "groups": {
     "account": [
       "/account/ConfirmNickname",
-      "/account/Unbind",
       "/account/Unregister",
       "/pv_account/get_token",
       "/pv_account/register_push_token",
-      "/v2/account/BindSNS",
       "/v2/account/Login",
       "/v2/account/RegisterGuest"
     ],

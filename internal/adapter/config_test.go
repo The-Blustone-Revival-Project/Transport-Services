@@ -33,7 +33,7 @@ func TestCatalogGroupsAndOverrides(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 278 {
+	if len(seen) != 276 {
 		t.Fatalf("catalog count %d", len(seen))
 	}
 	c := Config{Backends: map[string]string{"world": "https://world.example"}, Groups: map[string]Group{"game": {Backend: "world"}}, Routes: []Route{{Path: "/card_handler/ToggleLock", Upstream: "https://special.example/lock", Response: "data"}}}

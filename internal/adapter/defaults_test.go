@@ -45,8 +45,13 @@ func TestDefaultConfigurationEnablesEntireCatalog(t *testing.T) {
 			}
 		}
 	}
-	if len(routes) != 280 {
-		t.Fatalf("want 278 catalog routes + discovery + demo, got %d", len(routes))
+	for _, path := range []string{"/v2/account/BindSNS", "/account/Unbind"} {
+		if _, ok := routes[path]; ok {
+			t.Errorf("unimplemented account operation published: %s", path)
+		}
+	}
+	if len(routes) != 278 {
+		t.Fatalf("want 276 catalog routes + discovery + demo, got %d", len(routes))
 	}
 	for path, route := range routes {
 		if route.ReplayGuard != (path == "/v2/account/RegisterGuest") {
