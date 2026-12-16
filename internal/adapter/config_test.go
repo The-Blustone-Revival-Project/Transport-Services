@@ -33,7 +33,7 @@ func TestCatalogGroupsAndOverrides(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 276 {
+	if len(seen) != 275 {
 		t.Fatalf("catalog count %d", len(seen))
 	}
 	c := Config{Backends: map[string]string{"world": "https://world.example"}, Groups: map[string]Group{"game": {Backend: "world"}}, Routes: []Route{{Path: "/card_handler/ToggleLock", Upstream: "https://special.example/lock", Response: "data"}}}
@@ -115,6 +115,12 @@ func TestPublishedDiscoveryRoutes(t *testing.T) {
 		}
 		if !routes["/v2/account/RegisterGuest"].ReplayGuard || routes["/v2/account/Login"].ReplayGuard {
 			t.Fatal("account replay policies changed")
+		}
+		if file == "routes.platformv.json" {
+			n := routes["/account/ConfirmNickname"]
+			if !n.Protected || n.Response != "envelope" || n.ReplayGuard || n.Upstream != "https://accounts:8090/account/ConfirmNickname" {
+				t.Fatal("incorrect nickname route profile")
+			}
 		}
 		if file == "routes.platformv.json" && d.Upstream != "https://accounts:8090/launcher/GetBaseInfo" {
 			t.Fatal("wrong discovery backend")

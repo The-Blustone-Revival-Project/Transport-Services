@@ -18,7 +18,7 @@ Internal TLS now requires TLS 1.3 and hybrid P-384 + ML-KEM-1024 key establishme
 | `LOG_LEVEL` | `info`; also `debug`, `warn`, `error` |
 | `INSTANCE_ID` | `adapter`; use a distinct value per instance |
 
-The default Compose configuration, `config/routes.demo.json`, enables 278 documented endpoints: 276 protected forwarding paths from all seven groups, an ordinary forwarded discovery route and built-in key exchange. It also retains the synthetic `/demo/echo` route. The `game` group uses the `game` backend; the other six groups use `platform`. Both origins initially point to the synthetic demo backend, which implements only the echo route. Replace those origins with deployed services; endpoint registration does not supply business implementations. A single service can remain the destination of both names.
+The default Compose configuration, `config/routes.demo.json`, enables 277 documented endpoints: 275 protected forwarding paths from all seven groups, an ordinary forwarded discovery route and built-in key exchange. It also retains the synthetic `/demo/echo` route. The `game` group uses the `game` backend; the other six groups use `platform`. Both origins initially point to the synthetic demo backend, which implements only the echo route. Replace those origins with deployed services; endpoint registration does not supply business implementations. A single service can remain the destination of both names.
 
 Backend origins are reusable names. Groups expand to exact paths from the bundled documented catalog:
 
@@ -136,4 +136,4 @@ Adapters generate exchange keys; the service generates opaque tokens and stores 
 
 ### Intentionally unpublished account operations
 
-The bundled `account` group excludes `/v2/account/BindSNS` and `/account/Unbind`: these operations are unimplemented by the Discord-only PV service. Guest linking uses the authenticated My Info/OAuth flow. Unknown paths are rejected before backend dispatch. Explicit custom `routes` or group `paths` can still register these paths; remove such entries from existing deployments as well. Restart/redeploy adapters with the updated configuration/catalog to apply the change.
+The bundled `account` group excludes `/v2/account/BindSNS`, `/account/Unbind` and `/pv_account/register_push_token`: these operations are unimplemented by the Discord-only PV service. Guest linking uses the authenticated My Info/OAuth flow. Unknown paths are rejected before backend dispatch. Explicit custom `routes` or group `paths` can still register these paths; remove such entries from existing deployments as well. Restart/redeploy adapters with the updated configuration/catalog to apply the change.
