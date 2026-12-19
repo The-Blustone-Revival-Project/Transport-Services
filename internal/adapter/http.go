@@ -83,6 +83,13 @@ func publicError(w http.ResponseWriter, status, code int) {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/launcher/GetBaseInfo" {
+		w.Header().Set("X-Blustone-Discovery-Origin", "primary")
+		if r.Method == http.MethodGet {
+			h.discoveryProbe(w, r)
+			return
+		}
+	}
 	if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 		if r.Method != "GET" {
 			w.WriteHeader(405)
