@@ -2,7 +2,7 @@
 
 ## Logs and readiness
 
-JSON stdout logs include service/instance identity, correlation ID, configured route, method, HTTP status and duration. The adapter generates the public correlation ID and passes it to the session service and backend. Unknown paths are logged as `unmatched`, not arbitrary client URLs. Successful probes are suppressed. No bodies, query strings, tokens, OTPs, persisted login credentials, keys or raw backend errors are logged, including at debug level.
+JSON stdout logs include service/instance identity, correlation ID, configured route, method, HTTP status and duration. The adapter generates the public correlation ID and passes it to the session service and backend. Unknown paths are logged as `unmatched`, not arbitrary client URLs. Built-in `/healthz` and `/readyz` probes are excluded; discovery readiness GETs use their configured route in request diagnostics. No bodies, query strings, tokens, OTPs, persisted login credentials, keys or raw backend errors are logged, including at debug level.
 
 Use `docker compose logs -f`; the supplied local driver rotates logs. Infrastructure can collect them without application changes. Both executables provide a `health` subcommand, so runtime images need neither a shell nor curl.
 
