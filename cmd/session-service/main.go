@@ -19,12 +19,18 @@ import (
 
 func main() {
 	logger := app.Logger("session-service")
-	if app.HasArg("health") {
+	if len(os.Args) == 2 && app.HasArg("health") {
 		if app.Health(app.Env("HEALTH_URL", "https://localhost:8443/readyz"), true) != nil {
 			os.Exit(1)
 		}
 		return
 	}
+	mode, ok := parseMode(os.Args[1:])
+	if !ok {
+		logger.Error("invalid_command", "usage", "session-service [serve [--with-workers] | worker]")
+		os.Exit(2)
+	}
+	logger.Info("execution_mode", "api", mode.api, "workers", mode.workers)
 	ctx, cancel := app.Signals()
 	defer cancel()
 	ttl, err := app.Duration("SESSION_TTL", 24*time.Hour)
@@ -45,6 +51,12 @@ func main() {
 	}
 	defer store.Close()
 	durable, parseErr := strconv.ParseBool(app.Env("REPLAY_CACHE_DURABLE", "true"))
+	// A separate process cannot prune the API's volatile replay map. Refuse
+	// this combination before ConfigureReplay can clear durable responses.
+	if !durable && !(mode.api && mode.workers) {
+		logger.Error("split_mode_requires_durable_replay")
+		os.Exit(1)
+	}
 	cacheTTL, ttlErr := app.Duration("REPLAY_CACHE_TTL", 15*time.Minute)
 	maxBytes, sizeErr := strconv.ParseInt(app.Env("REPLAY_CACHE_MAX_BYTES", "67108864"), 10, 64)
 	if parseErr != nil || ttlErr != nil || sizeErr != nil || store.ConfigureReplay(durable, cacheTTL, maxBytes) != nil {
@@ -60,6 +72,11 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("transport_policy", "rate_limit_enabled", enabled, "rate_limit_requests", requests, "rate_window_ms", window.Milliseconds(), "rate_limit_result_code", code, "replay_cache_durable", durable, "replay_cache_ttl_ms", cacheTTL.Milliseconds(), "replay_cache_max_bytes", maxBytes)
+	if !mode.api {
+		runCleanup(ctx, store, logger, "startup")
+		periodicCleanup(ctx, store, logger)
+		return
+	}
 	tlsConfig, err := secure.Server(os.Getenv("MTLS_CERT_FILE"), os.Getenv("MTLS_KEY_FILE"), os.Getenv("MTLS_CA_FILE"))
 	if err != nil {
 		logger.Error("configuration_error", "code", "invalid_tls")
@@ -70,20 +87,12 @@ func main() {
 		logger.Error("configuration_error", "code", "invalid_identities")
 		os.Exit(1)
 	}
-	// Delete stale sessions before listening, then run bounded hourly housekeeping.
-	runCleanup(ctx, store, logger, "startup")
-	go func() {
-		ticker := time.NewTicker(time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				runCleanup(ctx, store, logger, "periodic")
-			}
-		}
-	}()
+	if mode.workers {
+		runCleanup(ctx, store, logger, "startup")
+		done := make(chan struct{})
+		go func() { defer close(done); periodicCleanup(ctx, store, logger) }()
+		defer func() { cancel(); <-done }()
+	}
 	server := &http.Server{Addr: app.Env("LISTEN_ADDR", ":8443"), Handler: sessionapi.Handler(store, policy, logger), TLSConfig: tlsConfig}
 	if app.Run(ctx, server, true, logger) != nil {
 		logger.Error("service_failed")
@@ -112,4 +121,18 @@ func runCleanup(parent context.Context, store *storage.SQLite, logger *slog.Logg
 		return
 	}
 	logger.Info("session_storage_stats", "trigger", trigger, "sessions", stats.Sessions, "database_bytes", stats.DatabaseBytes, "wal_bytes", stats.WALBytes)
+}
+
+// One housekeeping task per database. Never overlap cleanup passes.
+func periodicCleanup(ctx context.Context, store *storage.SQLite, logger *slog.Logger) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runCleanup(ctx, store, logger, "periodic")
+		}
+	}
 }

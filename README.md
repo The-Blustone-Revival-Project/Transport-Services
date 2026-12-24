@@ -1,5 +1,7 @@
 # Blustone Transport Services
 
+[Execution modes](docs/execution-modes.md)
+
 Public protocol adapters and shared transport-session infrastructure for Blustone's restored online services.
 
 **Version 1.0.0** - [release notes and downloads](https://github.com/The-Blustone-Revival-Project/Transport-Services/releases/tag/v1.0.0). The Docker bundle runs prebuilt images without a Go installation; [release instructions](docs/releases/v1.0.0.md) explain loading images and generating local development credentials.
