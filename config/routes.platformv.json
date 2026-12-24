@@ -31,6 +31,13 @@
       "protected": true,
       "response": "envelope",
       "replay_guard": false
+    },
+    {
+      "path": "/pv_tracker/MarkAP",
+      "backend": "platform",
+      "protected": true,
+      "response": "envelope",
+      "replay_guard": false
     }
   ],
   "groups": {
