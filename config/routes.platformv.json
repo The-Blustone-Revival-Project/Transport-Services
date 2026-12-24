@@ -38,6 +38,20 @@
       "protected": true,
       "response": "envelope",
       "replay_guard": false
+    },
+    {
+      "path": "/push/GetOption",
+      "backend": "platform",
+      "protected": true,
+      "response": "envelope",
+      "replay_guard": false
+    },
+    {
+      "path": "/push/SetOption",
+      "backend": "platform",
+      "protected": true,
+      "response": "envelope",
+      "replay_guard": false
     }
   ],
   "groups": {
