@@ -20,6 +20,9 @@ func backendClients(config Config, fallback http.RoundTripper, timeout time.Dura
 		if settings.CAFile == "" || (settings.CertFile == "") != (settings.KeyFile == "") {
 			return nil, errors.New("backend_tls requires a CA file and a complete optional certificate/key pair")
 		}
+		if settings.SessionBinding && settings.CertFile == "" {
+			return nil, errors.New("session_binding requires a dedicated mTLS client identity")
+		}
 		base, ok := fallback.(*http.Transport)
 		if !ok {
 			return nil, errors.New("backend_tls requires a cloneable HTTP transport")

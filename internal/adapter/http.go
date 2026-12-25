@@ -5,6 +5,9 @@
 package adapter
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,6 +32,7 @@ type Handler struct {
 	routes                      map[string]compiledRoute
 	client                      *http.Client
 	backendClients              map[string]*http.Client
+	bindingScopes               map[string]string
 	requestLimit, responseLimit int64
 }
 
@@ -66,11 +70,25 @@ func New(config Config, sessions session.Service, logger *slog.Logger, transport
 	if err != nil {
 		return nil, err
 	}
+	h.bindingScopes = make(map[string]string)
+	for name, settings := range config.BackendTLS {
+		if settings.SessionBinding {
+			h.bindingScopes[name] = name + "\x00" + config.Backends[name]
+		}
+	}
 	known := map[string]bool{"/shared_secret/Exchange": true}
 	for path := range routes {
 		known[path] = true
 	}
 	return observability.HTTP(logger, known, false, h), nil
+}
+
+// A private correlation value, never an account credential. Include the
+// destination so unrelated services cannot join their session histories.
+func backendBinding(key []byte, token, scope string) string {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("blustone/backend-session/v1\x00" + scope + "\x00" + token))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func publicError(w http.ResponseWriter, status, code int) {
@@ -221,6 +239,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("X-Request-ID", r.Header.Get("X-Request-ID"))
 	request.Header.Set("Accept", "application/json")
+	// Build from the validated exchange only. Never copy a public header.
+	if scope := h.bindingScopes[route.Backend]; scope != "" && route.Protected && ctx.Token != "" {
+		request.Header.Set("X-Blustone-Session", backendBinding(ctx.Key, ctx.Token, scope))
+	}
 	client := h.client
 	if specific := h.backendClients[route.Backend]; specific != nil {
 		client = specific

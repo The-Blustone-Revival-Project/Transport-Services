@@ -137,3 +137,16 @@ Adapters generate exchange keys; the service generates opaque tokens and stores 
 ### Intentionally unpublished account operations
 
 The bundled `account` group excludes `/v2/account/BindSNS`, `/account/Unbind` and `/pv_account/register_push_token`: these operations are unimplemented by the Discord-only PV service. Guest linking uses the authenticated My Info/OAuth flow. Unknown paths are rejected before backend dispatch. Explicit custom `routes` or group `paths` can still register these paths; remove such entries from existing deployments as well. Restart/redeploy adapters with the updated configuration/catalog to apply the change.
+
+## Private session binding
+
+A named HTTPS backend with its own mTLS client certificate can opt in with
+`"session_binding": true` inside its `backend_tls` entry. The default is off.
+On protected calls the adapter sets `X-Blustone-Session` to a 64-character
+hex value derived from the verified session, backend name and origin.
+The adapter discards any client-supplied value. Plain routes and direct URL
+overrides receive no binding. Adapters with identical settings agree.
+
+Trust this header only from the authorized adapter certificate. Keep it out
+of logs, responses and permanent storage. The value correlates requests within
+one exchange. Backends must still validate player credentials with Platform-V.

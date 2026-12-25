@@ -41,9 +41,10 @@ type Group struct {
 // BackendTLS replaces the shared backend TLS settings for one named backend.
 // CAFile is required; CertFile and KeyFile are an optional client identity pair.
 type BackendTLS struct {
-	CertFile string `json:"cert_file,omitempty"`
-	KeyFile  string `json:"key_file,omitempty"`
-	CAFile   string `json:"ca_file"`
+	SessionBinding bool   `json:"session_binding,omitempty"`
+	CertFile       string `json:"cert_file,omitempty"`
+	KeyFile        string `json:"key_file,omitempty"`
+	CAFile         string `json:"ca_file"`
 }
 
 // Config is loaded once at startup; file paths resolve relative to ROUTES_FILE.
