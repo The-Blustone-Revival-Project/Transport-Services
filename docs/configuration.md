@@ -127,7 +127,7 @@ These are new restoration endpoints, not original APK APIs. Every call requires 
 
 A context contains `token`, Base64 `key`, UTC `created_at`, UTC `expires_at` and `generation` (currently 1). Private errors use `{"error":"<stable_code>"}`: malformed input 400, forbidden identity 403, unknown/expired/revoked context 404, store/policy unavailability 503. Unknown fields, trailing JSON and bodies over 4 KiB are rejected. TLS rejects absent or untrusted certificates before HTTP handling.
 
-Adapters generate exchange keys; the service generates opaque tokens and stores derived contexts. Ephemeral exchange private keys never leave the adapter. Token, key, creation time and generation remain unchanged during lookup; expiry is extended to at least lookup time plus `SESSION_TTL`, with no absolute lifetime cap. Expired or revoked contexts cannot be renewed. Renewal is committed before lookup succeeds, and is persisted across restarts. This measures authorized session lookups, which occur before the adapter verifies request signatures; it is not an account-activity or PVID/OTP expiry policy. Re-exchange creates a different token; old contexts remain until expiry or revocation, allowing already-started requests to finish.
+Adapters generate exchange keys; the service generates opaque tokens and stores derived contexts. Ephemeral exchange private keys never leave the adapter. Token, key, creation time and generation remain unchanged during lookup; expiry is extended to at least lookup time plus `SESSION_TTL`, with no absolute lifetime cap. Expired or revoked contexts cannot be renewed. Renewal is committed before lookup succeeds, and is persisted across restarts. This measures authorized session lookups, which occur before the adapter verifies request signatures; it is not an account-activity or PVID/OTP expiry policy. Re-exchange creates a different token. Legacy adapters leave old contexts available until expiry or revocation. Scoped adapters retire the predecessor atomically on authenticated renewal. Requests already holding a verified snapshot can finish.
 
 
 ## Platform-V discovery profile
@@ -138,7 +138,20 @@ Adapters generate exchange keys; the service generates opaque tokens and stores 
 
 The bundled `account` group excludes `/v2/account/BindSNS`, `/account/Unbind` and `/pv_account/register_push_token`: these operations are unimplemented by the Discord-only PV service. Guest linking uses the authenticated My Info/OAuth flow. Unknown paths are rejected before backend dispatch. Explicit custom `routes` or group `paths` can still register these paths; remove such entries from existing deployments as well. Restart/redeploy adapters with the updated configuration/catalog to apply the change.
 
-## Private session binding
+## Routing multiple worlds
+
+[Example route table](../config/routes.worlds.example.json) uses one adapter and one game catalog. Give each logical world its PV registry ID, an exact lowercase hostname and a named HTTPS backend with its own client identity. Replicas of one world share its ID. A hostname selects an origin. PV independently checks the world registered to the validator certificate.
+
+1. Make the trusted gateway validate the incoming public hostname and overwrite the upstream HTTP `Host` with that exact name. Keep the adapter on the private network. When a CDN uses a fixed origin name, map the authenticated ingress metadata to configured names at the gateway. An arbitrary `X-Forwarded-Host` sent to Transport is ignored.
+2. List platform-only names in `platform_hosts`. With host routing enabled, unknown hosts are rejected except for health probes. Only a hostname in `worlds` can dispatch the `game` group. Keep the group's backend as a defined origin for catalog compilation. The world table replaces that destination on each game request. Path overrides may set response shape or replay policy but cannot redirect game calls. Shared platform groups retain their own backends.
+3. Enable `platform_login` only on the dedicated PV mTLS backend. Configure PV's `transport_identities` to accept that client certificate's URI. Login and guest registration carry the private family value. Each game gets only its world alias. The legacy `session_binding` option cannot be combined with either role.
+4. Grant the adapter's **session-service** identity the exact additional actions it needs, for example `binding:platform`, `binding:world:4` and `binding:world:7`. Each requires `lookup`. Grant platform access only to the trusted PV login adapter. Keep existing replay, rate and recovery grants. The session service reads policy on each call. A game server never needs access to the session service.
+
+Protected renewal uses `POST /v1/sessions/renew` with the old token and newly negotiated key on the private API. Both `create` and `lookup` are required. A separate exchange-only adapter must set `preserve_session: true`. World routing and `platform_login` enable it automatically. A fresh exchange creates an unrelated family. Only authenticated renewal preserves it, with a new traffic key and token. If a guarded operation is pending, the exchange returns HTTP 503 without retiring its token. Retry the exchange after completion. An uncertain result still requires recovery. Each token retains independent rate and replay accounting. World ID separates guarded replies even for matching paths and replay scopes.
+
+Upgrade the session service before its clients. Back up its SQLite file first. Existing key records upgrade on first scoped lookup. The sealed payload now includes a random 32-byte family alongside the 48-byte key. Older readers do not understand the extended payload. On rollback restore a compatible snapshot or require fresh exchanges. Never log or expose the family, aliases or lookup payloads. A lookup-only partner can access traffic keys, so grant that role only inside a trusted adapter boundary.
+
+## Legacy private session binding
 
 A named HTTPS backend with its own mTLS client certificate can opt in with
 `"session_binding": true` inside its `backend_tls` entry. The default is off.

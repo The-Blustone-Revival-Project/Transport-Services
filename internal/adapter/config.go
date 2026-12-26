@@ -41,14 +41,24 @@ type Group struct {
 // BackendTLS replaces the shared backend TLS settings for one named backend.
 // CAFile is required; CertFile and KeyFile are an optional client identity pair.
 type BackendTLS struct {
+	PlatformLogin  bool   `json:"platform_login,omitempty"`
 	SessionBinding bool   `json:"session_binding,omitempty"`
 	CertFile       string `json:"cert_file,omitempty"`
 	KeyFile        string `json:"key_file,omitempty"`
 	CAFile         string `json:"ca_file"`
 }
 
-// Config is loaded once at startup; file paths resolve relative to ROUTES_FILE.
+// World maps a public hostname to a logical PV world and a fixed private backend.
+type World struct {
+	ID      int32  `json:"world_id"`
+	Backend string `json:"backend"`
+}
+
+// Config is loaded once at startup. File paths resolve relative to ROUTES_FILE.
 type Config struct {
+	PreserveSession  bool                  `json:"preserve_session,omitempty"`
+	Worlds           map[string]World      `json:"worlds,omitempty"`
+	PlatformHosts    []string              `json:"platform_hosts,omitempty"`
 	BackendTLS       map[string]BackendTLS `json:"backend_tls,omitempty"`
 	BackendTimeout   string                `json:"backend_timeout,omitempty"` // Go duration, default 15s
 	Backends         map[string]string     `json:"backends,omitempty"`
@@ -84,6 +94,8 @@ func (c *Config) ResolveFiles(directory string) {
 }
 
 type compiledRoute struct {
+	Scope       string
+	Game        bool
 	ReplayScope string
 	ReplayGuard bool
 	Backend     string
@@ -194,6 +206,7 @@ func compileRoutes(config Config) (map[string]compiledRoute, error) {
 			if err != nil {
 				return nil, err
 			}
+			route.Game = name == "game"
 			out[path] = route
 		}
 	}
@@ -206,6 +219,9 @@ func compileRoutes(config Config) (map[string]compiledRoute, error) {
 		var prior *compiledRoute
 		if value, ok := out[route.Path]; ok {
 			prior = &value
+		}
+		if len(config.Worlds) > 0 && prior != nil && prior.Game && (route.Backend != "" || route.Upstream != "") {
+			return nil, errors.New("world routes cannot override destinations")
 		}
 		compiled, err := resolve(route, prior)
 		if err != nil {

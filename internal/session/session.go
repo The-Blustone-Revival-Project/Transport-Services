@@ -17,6 +17,8 @@ var ErrNotFound = errors.New("transport context unavailable")
 // Callers own the returned key copy and clear it after use. JSON encoding is for
 // the private mTLS API only; it must never be returned on a public client route.
 type Context struct {
+	// Binding is populated only on a scoped, authorized lookup.
+	Binding          string    `json:"binding,omitempty"`
 	RateLimitEnabled bool      `json:"rate_limit_enabled,omitempty"`
 	RecoveryRequired bool      `json:"recovery_required,omitempty"`
 	Token            string    `json:"token"`

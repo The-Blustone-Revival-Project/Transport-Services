@@ -26,6 +26,9 @@ import (
 
 // Handler authenticates public transport before any application request is sent.
 type Handler struct {
+	hosts                       map[string]destination
+	preserveSession             bool
+	routeWorlds                 bool
 	sessions                    session.Service
 	replay                      session.ReplayService
 	replayLease                 int
@@ -76,6 +79,10 @@ func New(config Config, sessions session.Service, logger *slog.Logger, transport
 			h.bindingScopes[name] = name + "\x00" + config.Backends[name]
 		}
 	}
+	h.routeWorlds = len(config.Worlds) > 0
+	if err = h.configureHosts(config); err != nil {
+		return nil, err
+	}
 	known := map[string]bool{"/shared_secret/Exchange": true}
 	for path := range routes {
 		known[path] = true
@@ -101,6 +108,11 @@ func publicError(w http.ResponseWriter, status, code int) {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	dest, allowed := h.destination(r.Host)
+	if !allowed && r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
+		publicError(w, 404, resultInvalidParam)
+		return
+	}
 	if r.URL.Path == "/launcher/GetBaseInfo" {
 		w.Header().Set("X-Blustone-Discovery-Origin", "primary")
 		if r.Method == http.MethodGet {
@@ -142,7 +154,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.exchange(w, r, body)
 		return
 	}
-	route, ok := h.routes[r.URL.Path]
+	route, ok := h.routeFor(dest, r.URL.Path)
 	if !ok {
 		publicError(w, 404, resultInvalidParam)
 		return
@@ -157,7 +169,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			publicError(w, 400, resultInvalidParam)
 			return
 		}
-		ctx, err = h.sessions.Lookup(r.Context(), r.Header.Get("PV-AccessToken"))
+		if route.Scope != "" {
+			ctx, err = h.sessions.(session.ScopedStore).LookupScoped(r.Context(), r.Header.Get("PV-AccessToken"), route.Scope)
+		} else {
+			ctx, err = h.sessions.Lookup(r.Context(), r.Header.Get("PV-AccessToken"))
+		}
 		if errors.Is(err, session.ErrNotFound) {
 			publicError(w, 401, 3)
 			return
@@ -240,7 +256,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	request.Header.Set("X-Request-ID", r.Header.Get("X-Request-ID"))
 	request.Header.Set("Accept", "application/json")
 	// Build from the validated exchange only. Never copy a public header.
-	if scope := h.bindingScopes[route.Backend]; scope != "" && route.Protected && ctx.Token != "" {
+	if route.Scope != "" {
+		if len(ctx.Binding) != 64 {
+			failBackend(resultServerFailure)
+			return
+		}
+		request.Header.Set("X-Blustone-Session", ctx.Binding)
+	} else if scope := h.bindingScopes[route.Backend]; scope != "" && route.Protected && ctx.Token != "" {
 		request.Header.Set("X-Blustone-Session", backendBinding(ctx.Key, ctx.Token, scope))
 	}
 	client := h.client
@@ -310,6 +332,7 @@ func (h *Handler) exchange(w http.ResponseWriter, r *http.Request, body []byte) 
 		publicError(w, 400, resultInvalidParam)
 		return
 	}
+	var parent string
 	// The client factory conditionally protects exchanges after it already has
 	// a context. Authenticate with the old context, then return the new raw DER
 	// signed with the newly derived key. Other in-flight old requests may finish.
@@ -339,6 +362,7 @@ func (h *Handler) exchange(w http.ResponseWriter, r *http.Request, body []byte) 
 		if !h.allowRate(w, r, old) {
 			return
 		}
+		parent = old.Token
 		body = decoded
 	} else if media != "application/x-www-form-urlencoded" || r.Header.Get("PV-Signature") != "" {
 		publicError(w, 400, resultInvalidParam)
@@ -355,7 +379,17 @@ func (h *Handler) exchange(w http.ResponseWriter, r *http.Request, body []byte) 
 		return
 	}
 	defer clear(key)
-	ctx, err := h.sessions.Create(r.Context(), key)
+	var ctx session.Context
+	if parent != "" && h.preserveSession {
+		store, ok := h.sessions.(session.ScopedStore)
+		if !ok {
+			publicError(w, 503, resultServerFailure)
+			return
+		}
+		ctx, err = store.Renew(r.Context(), parent, key)
+	} else {
+		ctx, err = h.sessions.Create(r.Context(), key)
+	}
 	if err != nil {
 		publicError(w, 503, resultServerFailure)
 		return

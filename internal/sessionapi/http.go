@@ -115,7 +115,7 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 			fail(w, 400, "invalid_key")
 			return
 		}
-		out, err := store.Create(r.Context(), in.Key)
+		out, err := store.Create(r.Context(), in.Key) // A fresh exchange never accepts a parent identity.
 		if err != nil {
 			fail(w, 503, "store_unavailable")
 			return
@@ -123,14 +123,65 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		defer clear(out.Key)
 		reply(w, 201, out)
 	}))
+	mux.HandleFunc("POST /v1/sessions/renew", guard("create", guard("lookup", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Token string `json:"token"`
+			Key   []byte `json:"key"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		defer clear(in.Key)
+		if len(in.Key) != 48 || len(in.Token) != 43 {
+			fail(w, 400, "invalid_request")
+			return
+		}
+		s, ok := store.(session.ScopedStore)
+		if !ok {
+			fail(w, 503, "store_unavailable")
+			return
+		}
+		out, err := s.Renew(r.Context(), in.Token, in.Key)
+		if errors.Is(err, session.ErrNotFound) {
+			fail(w, 404, "context_unavailable")
+			return
+		}
+		if err != nil {
+			fail(w, 503, "store_unavailable")
+			return
+		}
+		defer clear(out.Key)
+		reply(w, 201, out)
+	})))
 	mux.HandleFunc("POST /v1/sessions/lookup", guard("lookup", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
+			Scope string `json:"scope,omitempty"`
 			Token string `json:"token"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
-		out, err := store.Lookup(r.Context(), in.Token)
+		var out session.Context
+		var err error
+		if in.Scope == "" {
+			out, err = store.Lookup(r.Context(), in.Token)
+		} else {
+			p, e := policy()
+			if e != nil {
+				fail(w, 503, "authorization_unavailable")
+				return
+			}
+			if !session.ValidScope(in.Scope) || !authorized(r, p, "binding:"+in.Scope) {
+				fail(w, 403, "service_forbidden")
+				return
+			}
+			s, ok := store.(session.ScopedStore)
+			if !ok {
+				fail(w, 503, "store_unavailable")
+				return
+			}
+			out, err = s.LookupScoped(r.Context(), in.Token, in.Scope)
+		}
 		if errors.Is(err, session.ErrNotFound) {
 			fail(w, 404, "context_unavailable")
 			return
@@ -230,7 +281,7 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		}
 		reply(w, 200, map[string]string{"status": "ready"})
 	}))
-	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true, "/v1/sessions/invalidate": true, "/v1/sessions/rate": true, "/v1/replays/begin": true, "/v1/replays/complete": true}, true, mux)
+	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/renew": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true, "/v1/sessions/invalidate": true, "/v1/sessions/rate": true, "/v1/replays/begin": true, "/v1/replays/complete": true}, true, mux)
 }
 
 type Client struct {
@@ -310,6 +361,16 @@ func (c *Client) Lookup(ctx context.Context, token string) (session.Context, err
 	err := c.call(ctx, "POST", "/v1/sessions/lookup", struct {
 		Token string `json:"token"`
 	}{token}, &out)
+	return out, err
+}
+func (c *Client) LookupScoped(ctx context.Context, token, scope string) (session.Context, error) {
+	var out session.Context
+	err := c.call(ctx, "POST", "/v1/sessions/lookup", map[string]string{"token": token, "scope": scope}, &out)
+	return out, err
+}
+func (c *Client) Renew(ctx context.Context, token string, key []byte) (session.Context, error) {
+	var out session.Context
+	err := c.call(ctx, "POST", "/v1/sessions/renew", map[string]any{"token": token, "key": key}, &out)
 	return out, err
 }
 func (c *Client) Revoke(ctx context.Context, token string) error {

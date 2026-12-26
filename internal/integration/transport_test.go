@@ -370,10 +370,54 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 			t.Fatal("private rate decision failed", e)
 		}
 	}
+	// Scoped adapters use the same mTLS session API. A partner can look up
+	// only its own alias. Exercise protected renewal through an actual adapter.
+	if _, err := bClient.LookupScoped(t.Context(), rateToken, "world:4"); err == nil {
+		t.Fatal("ordinary lookup exposed alias")
+	}
+	policyMu.Lock()
+	policy["spiffe://blustone.local/adapter-b"] = append(policy["spiffe://blustone.local/adapter-b"], "binding:world:4")
+	policyMu.Unlock()
+	if _, err := bClient.LookupScoped(t.Context(), rateToken, "platform"); err == nil {
+		t.Fatal("world adapter obtained platform family")
+	}
+	if _, err := bClient.LookupScoped(t.Context(), rateToken, "world:5"); err == nil {
+		t.Fatal("wrong world granted")
+	}
+	oldScope, err := bClient.LookupScoped(t.Context(), rateToken, "world:4")
+	if err != nil || len(oldScope.Binding) != 64 {
+		t.Fatal("scoped lookup", err)
+	}
+	if err := store.ConfigureRate(false, 1, time.Minute, 26); err != nil {
+		t.Fatal(err)
+	}
+	config.PreserveSession = true
+	scoped, err := adapter.New(config, bClient, logger, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, e := protocol.Encrypt(newKey[:], rekeyForm)
+	if e != nil {
+		t.Fatal(e)
+	}
+	renew := httptest.NewRequest("POST", "/shared_secret/Exchange", bytes.NewReader(encrypted))
+	renew.Header.Set("Content-Type", "application/octet-stream")
+	renew.Header.Set("PV-AccessToken", rateToken)
+	renew.Header.Set("PV-Signature", protocol.Sign(newKey[:], rekeyForm))
+	result := httptest.NewRecorder()
+	scoped.ServeHTTP(result, renew)
+	nextToken := result.Header().Get("PV-AccessToken")
+	current, err := bClient.LookupScoped(t.Context(), nextToken, "world:4")
+	if err != nil || result.Code != 200 || nextToken == rateToken || current.Binding != oldScope.Binding || bytes.Equal(current.Key, oldScope.Key) {
+		t.Fatal("lost session continuity", result.Code, err)
+	}
+	if _, e := bClient.Lookup(t.Context(), rateToken); e == nil {
+		t.Fatal("retired predecessor accepted")
+	}
 	logs.mu.Lock()
 	text := logs.Buffer.String()
 	logs.mu.Unlock()
-	for _, secret := range []string{token, base64.StdEncoding.EncodeToString(key[:]), "synthetic-otp", "synthetic-login", form} {
+	for _, secret := range []string{token, oldScope.Binding, nextToken, base64.StdEncoding.EncodeToString(key[:]), "synthetic-otp", "synthetic-login", form} {
 		if strings.Contains(text, secret) {
 			t.Fatal("secret leaked into logs")
 		}

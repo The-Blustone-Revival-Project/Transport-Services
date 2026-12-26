@@ -1,0 +1,112 @@
+{
+  "backend_timeout": "15s",
+  "max_request_bytes": 1048576,
+  "max_response_bytes": 8388608,
+  "backends": {
+    "platform": "https://accounts:8090",
+    "game": "https://fixture-world:9443",
+    "classic": "https://classic-world:9443"
+  },
+  "routes": [
+    {
+      "path": "/launcher/GetBaseInfo",
+      "backend": "platform",
+      "protected": false,
+      "response": "envelope",
+      "replay_guard": false
+    },
+    {
+      "path": "/v2/account/RegisterGuest",
+      "backend": "platform",
+      "replay_guard": true
+    },
+    {
+      "path": "/v2/account/Login",
+      "backend": "platform",
+      "response": "envelope",
+      "replay_guard": false
+    },
+    {
+      "path": "/account/ConfirmNickname",
+      "backend": "platform",
+      "protected": true,
+      "response": "envelope",
+      "replay_guard": false
+    },
+    {
+      "path": "/pv_tracker/MarkAP",
+      "backend": "platform",
+      "protected": true,
+      "response": "envelope",
+      "replay_guard": false
+    },
+    {
+      "path": "/push/GetOption",
+      "backend": "platform",
+      "protected": true,
+      "response": "envelope",
+      "replay_guard": false
+    },
+    {
+      "path": "/push/SetOption",
+      "backend": "platform",
+      "protected": true,
+      "response": "envelope",
+      "replay_guard": false
+    }
+  ],
+  "groups": {
+    "account": {
+      "backend": "platform"
+    },
+    "game": {
+      "backend": "game"
+    },
+    "message": {
+      "backend": "platform"
+    },
+    "purchase": {
+      "backend": "platform"
+    },
+    "push": {
+      "backend": "platform"
+    },
+    "relation": {
+      "backend": "platform"
+    },
+    "tracker": {
+      "backend": "platform"
+    }
+  },
+  "backend_tls": {
+    "platform": {
+      "ca_file": "/certs/ca.crt",
+      "cert_file": "/certs/client.crt",
+      "key_file": "/certs/client.key",
+      "platform_login": true
+    },
+    "game": {
+      "ca_file": "/certs/game/ca.crt",
+      "cert_file": "/certs/game/adapter.crt",
+      "key_file": "/certs/game/adapter.key"
+    },
+    "classic": {
+      "ca_file": "/certs/classic/ca.crt",
+      "cert_file": "/certs/classic/adapter.crt",
+      "key_file": "/certs/classic/adapter.key"
+    }
+  },
+  "platform_hosts": [
+    "pv.example.org"
+  ],
+  "worlds": {
+    "test.example.org": {
+      "world_id": 4,
+      "backend": "game"
+    },
+    "classic.example.org": {
+      "world_id": 7,
+      "backend": "classic"
+    }
+  }
+}

@@ -134,6 +134,19 @@ func (s *SQLite) open(blob, aad []byte) ([]byte, error) {
 }
 
 func (s *SQLite) Create(ctx context.Context, key []byte) (session.Context, error) {
+	return s.create(ctx, "", key)
+}
+
+// Retire the predecessor and install the successor in one transaction.
+// The caller has already authenticated the exchange with the predecessor.
+func (s *SQLite) Renew(ctx context.Context, parent string, key []byte) (session.Context, error) {
+	if len(parent) != 43 {
+		return session.Context{}, session.ErrNotFound
+	}
+	return s.create(ctx, parent, key)
+}
+
+func (s *SQLite) create(ctx context.Context, parent string, key []byte) (session.Context, error) {
 	if len(key) != 48 {
 		return session.Context{}, errors.New("derived key must contain 48 bytes")
 	}
@@ -143,22 +156,74 @@ func (s *SQLite) Create(ctx context.Context, key []byte) (session.Context, error
 	}
 	token := base64.RawURLEncoding.EncodeToString(random)
 	hash := tokenHash(token)
-	blob, err := s.seal(key, []byte(hash))
+	now := s.now().UTC().Truncate(time.Second)
+	expires := now.Add(s.ttl).Truncate(time.Second)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return session.Context{}, err
 	}
-	now := s.now().UTC().Truncate(time.Second)
-	expires := now.Add(s.ttl).Truncate(time.Second)
-	_, err = s.db.ExecContext(ctx, "INSERT INTO sessions(token_hash,key_cipher,created_at,expires_at) VALUES(?,?,?,?)", hash, blob, now.Unix(), expires.Unix())
+	defer tx.Rollback()
+	var family []byte
+	if parent != "" {
+		old := tokenHash(parent)
+		var prev []byte
+		// Completion requires an active predecessor. While a guarded mutation
+		// owns a replay slot, leave its token intact and let renewal retry.
+		err = tx.QueryRowContext(ctx, `UPDATE sessions SET revoked=1 WHERE token_hash=? AND revoked=0 AND expires_at>?
+          AND NOT EXISTS(SELECT 1 FROM replays WHERE session_hash=? AND state='pending')
+          RETURNING key_cipher`, old, now.Unix(), old).Scan(&prev)
+		if errors.Is(err, sql.ErrNoRows) {
+			return session.Context{}, session.ErrNotFound
+		}
+		if err != nil {
+			return session.Context{}, err
+		}
+		plain, e := s.open(prev, []byte(old))
+		if e != nil || (len(plain) != 48 && len(plain) != 80) {
+			return session.Context{}, errors.New("invalid parent session")
+		}
+		defer clear(plain)
+		family = plain[48:]
+	}
+	// Legacy stores sealed only the 48-byte traffic key.
+	if len(family) == 0 {
+		family = make([]byte, 32)
+		defer clear(family)
+		if _, err = rand.Read(family); err != nil {
+			return session.Context{}, err
+		}
+	}
+	blob, err := s.sealContext(key, family, hash)
 	if err != nil {
+		return session.Context{}, err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO sessions(token_hash,key_cipher,created_at,expires_at) VALUES(?,?,?,?)", hash, blob, now.Unix(), expires.Unix())
+	if err != nil {
+		return session.Context{}, err
+	}
+	if err = tx.Commit(); err != nil {
 		return session.Context{}, err
 	}
 	return session.Context{Token: token, Key: append([]byte{}, key...), CreatedAt: now, ExpiresAt: expires, Generation: 1}, nil
 }
 
+func (s *SQLite) sealContext(key, family []byte, hash string) ([]byte, error) {
+	b := make([]byte, 80)
+	defer clear(b)
+	copy(b, key)
+	copy(b[48:], family)
+	return s.seal(b, []byte(hash))
+}
+
 // Lookup decrypts a valid context and commits its renewed inactivity deadline
 // in one transaction. Expired/revoked contexts cannot be resurrected by lookup.
 func (s *SQLite) Lookup(ctx context.Context, token string) (session.Context, error) {
+	return s.LookupScoped(ctx, token, "")
+}
+func (s *SQLite) LookupScoped(ctx context.Context, token, scope string) (session.Context, error) {
+	if scope != "" && !session.ValidScope(scope) {
+		return session.Context{}, errors.New("invalid binding scope")
+	}
 	if len(token) != 43 {
 		return session.Context{}, session.ErrNotFound
 	}
@@ -189,9 +254,30 @@ func (s *SQLite) Lookup(ctx context.Context, token string) (session.Context, err
 	if err != nil {
 		return session.Context{}, err
 	}
-	key, err := s.open(blob, []byte(hash))
-	if err != nil {
+	plain, err := s.open(blob, []byte(hash))
+	if err != nil || (len(plain) != 48 && len(plain) != 80) {
 		return session.Context{}, fmt.Errorf("stored context integrity failure")
+	}
+	defer clear(plain)
+	key := append([]byte(nil), plain[:48]...)
+	binding := ""
+	if scope != "" && state == 0 {
+		family := plain[48:]
+		if len(family) == 0 {
+			family = make([]byte, 32)
+			defer clear(family)
+			if _, err = rand.Read(family); err != nil {
+				return session.Context{}, err
+			}
+			upgraded, e := s.sealContext(key, family, hash)
+			if e != nil {
+				return session.Context{}, e
+			}
+			if _, e = tx.ExecContext(ctx, "UPDATE sessions SET key_cipher=? WHERE token_hash=?", upgraded, hash); e != nil {
+				return session.Context{}, e
+			}
+		}
+		binding = session.Binding(family, scope)
 	}
 	// Lookup renews inactivity expiry without changing token, key or generation.
 	// Never shorten a previously granted expiry after clock/TTL changes.
@@ -206,7 +292,7 @@ func (s *SQLite) Lookup(ctx context.Context, token string) (session.Context, err
 		clear(key)
 		return session.Context{}, err
 	}
-	return session.Context{Token: token, Key: key, CreatedAt: time.Unix(created, 0).UTC(), ExpiresAt: time.Unix(expires, 0).UTC(), Generation: generation, RecoveryRequired: state == 2, RateLimitEnabled: s.rate.enabled}, nil
+	return session.Context{Binding: binding, Token: token, Key: key, CreatedAt: time.Unix(created, 0).UTC(), ExpiresAt: time.Unix(expires, 0).UTC(), Generation: generation, RecoveryRequired: state == 2, RateLimitEnabled: s.rate.enabled}, nil
 }
 
 // Invalidate retains the key only to authenticate a terminal response. It never
