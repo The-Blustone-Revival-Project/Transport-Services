@@ -59,9 +59,6 @@
     "account": {
       "backend": "platform"
     },
-    "game": {
-      "backend": "game"
-    },
     "message": {
       "backend": "platform"
     },

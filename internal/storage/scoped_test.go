@@ -39,15 +39,6 @@ func TestScopedSessionRestartAndRotation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	// Previous releases stored just the encrypted traffic key.
-	hash := tokenHash(first.Token)
-	blob, e := s.seal(first.Key, []byte(hash))
-	if e != nil {
-		t.Fatal(e)
-	}
-	if _, e = s.db.Exec("UPDATE sessions SET key_cipher=? WHERE token_hash=?", blob, hash); e != nil {
-		t.Fatal(e)
-	}
 	get := func(token string) string {
 		c, e := s.LookupScoped(ctx, token, "world:4")
 		if e != nil || len(c.Binding) != 64 || len(c.Key) != 48 {
@@ -115,5 +106,33 @@ func TestRenewalDoesNotStrandPendingReplay(t *testing.T) {
 	}
 	if _, e = s.Renew(ctx, c.Token, nextKey); e != nil {
 		t.Fatal("renewal after completion", e)
+	}
+}
+
+func TestMissingFamilyRejected(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "sessions.db"), bytes.Repeat([]byte{9}, 32), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := t.Context()
+	c, err := s.Create(ctx, bytes.Repeat([]byte{2}, 48))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An authenticated traffic key alone cannot establish a login family.
+	hash := tokenHash(c.Token)
+	blob, err := s.seal(c.Key, []byte(hash))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("UPDATE sessions SET key_cipher=? WHERE token_hash=?", blob, hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.LookupScoped(ctx, c.Token, "platform"); err == nil {
+		t.Fatal("synthesized a missing family")
+	}
+	if _, err = s.Renew(ctx, c.Token, c.Key); err == nil {
+		t.Fatal("renewed an incomplete session")
 	}
 }

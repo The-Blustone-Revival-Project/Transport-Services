@@ -136,12 +136,7 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 			fail(w, 400, "invalid_request")
 			return
 		}
-		s, ok := store.(session.ScopedStore)
-		if !ok {
-			fail(w, 503, "store_unavailable")
-			return
-		}
-		out, err := s.Renew(r.Context(), in.Token, in.Key)
+		out, err := store.Renew(r.Context(), in.Token, in.Key)
 		if errors.Is(err, session.ErrNotFound) {
 			fail(w, 404, "context_unavailable")
 			return
@@ -161,11 +156,7 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		if !decode(w, r, &in) {
 			return
 		}
-		var out session.Context
-		var err error
-		if in.Scope == "" {
-			out, err = store.Lookup(r.Context(), in.Token)
-		} else {
+		if in.Scope != "" {
 			p, e := policy()
 			if e != nil {
 				fail(w, 503, "authorization_unavailable")
@@ -175,13 +166,8 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 				fail(w, 403, "service_forbidden")
 				return
 			}
-			s, ok := store.(session.ScopedStore)
-			if !ok {
-				fail(w, 503, "store_unavailable")
-				return
-			}
-			out, err = s.LookupScoped(r.Context(), in.Token, in.Scope)
 		}
+		out, err := store.LookupScoped(r.Context(), in.Token, in.Scope)
 		if errors.Is(err, session.ErrNotFound) {
 			fail(w, 404, "context_unavailable")
 			return
@@ -357,11 +343,7 @@ func (c *Client) Create(ctx context.Context, key []byte) (session.Context, error
 	return out, err
 }
 func (c *Client) Lookup(ctx context.Context, token string) (session.Context, error) {
-	var out session.Context
-	err := c.call(ctx, "POST", "/v1/sessions/lookup", struct {
-		Token string `json:"token"`
-	}{token}, &out)
-	return out, err
+	return c.LookupScoped(ctx, token, "")
 }
 func (c *Client) LookupScoped(ctx context.Context, token, scope string) (session.Context, error) {
 	var out session.Context

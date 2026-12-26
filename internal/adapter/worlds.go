@@ -2,7 +2,6 @@
 package adapter
 
 import (
-	"blustone-transport/internal/session"
 	"errors"
 	"net"
 	"strconv"
@@ -45,7 +44,7 @@ func (h *Handler) configureHosts(c Config) error {
 	worlds := map[string]int32{}
 	for host, w := range c.Worlds {
 		tls := c.BackendTLS[w.Backend]
-		if _, exists := h.hosts[host]; exists || !validHost(host) || w.ID <= 0 || tls.CertFile == "" || tls.PlatformLogin || tls.SessionBinding {
+		if _, exists := h.hosts[host]; exists || !validHost(host) || w.ID <= 0 || tls.CertFile == "" || tls.PlatformLogin {
 			return errors.New("world requires a distinct hostname, positive ID and dedicated mTLS backend")
 		}
 		if prior := worlds[w.Backend]; prior != 0 && prior != w.ID {
@@ -54,39 +53,27 @@ func (h *Handler) configureHosts(c Config) error {
 		worlds[w.Backend] = w.ID
 		h.hosts[host] = destination{w.Backend, strings.TrimRight(c.Backends[w.Backend], "/"), "world:" + strconv.Itoa(int(w.ID))}
 	}
-	game := false
 	for path, route := range h.routes {
-		if route.Game && len(c.Worlds) > 0 {
-			game = true
+		if route.Game {
 			if !route.Protected || path == "/v2/account/Login" || path == "/v2/account/RegisterGuest" {
 				return errors.New("invalid game group path")
 			}
 			continue
 		}
-		if c.BackendTLS[route.Backend].PlatformLogin && (path == "/v2/account/Login" || path == "/v2/account/RegisterGuest") {
+		if path != "/v2/account/Login" && path != "/v2/account/RegisterGuest" {
+			continue
+		}
+		if !c.BackendTLS[route.Backend].PlatformLogin && (len(c.Worlds) > 0 || strings.HasPrefix(route.Upstream, "https://")) {
+			return errors.New("account login requires the platform_login mTLS backend")
+		}
+		if c.BackendTLS[route.Backend].PlatformLogin {
 			route.Scope = "platform"
 			h.routes[path] = route
 		}
 	}
-	if len(c.Worlds) > 0 && !game {
-		return errors.New("worlds require a game group")
-	}
-	h.preserveSession = c.PreserveSession || game || hasPlatformLogin(c)
-	if h.preserveSession {
-		if _, ok := h.sessions.(session.ScopedStore); !ok {
-			return errors.New("scoped session service required")
-		}
-	}
 	return nil
 }
-func hasPlatformLogin(c Config) bool {
-	for _, b := range c.BackendTLS {
-		if b.PlatformLogin {
-			return true
-		}
-	}
-	return false
-}
+
 func (h *Handler) destination(host string) (destination, bool) {
 	if h.hosts == nil {
 		return destination{}, true
@@ -103,7 +90,7 @@ func (h *Handler) destination(host string) (destination, bool) {
 
 func (h *Handler) routeFor(d destination, path string) (compiledRoute, bool) {
 	r, ok := h.routes[path]
-	if !ok || !r.Game || !h.routeWorlds {
+	if !ok || !r.Game {
 		return r, ok
 	}
 	if d.scope == "" {

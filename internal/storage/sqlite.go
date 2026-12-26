@@ -179,14 +179,12 @@ func (s *SQLite) create(ctx context.Context, parent string, key []byte) (session
 			return session.Context{}, err
 		}
 		plain, e := s.open(prev, []byte(old))
-		if e != nil || (len(plain) != 48 && len(plain) != 80) {
+		if e != nil || len(plain) != 80 {
 			return session.Context{}, errors.New("invalid parent session")
 		}
 		defer clear(plain)
 		family = plain[48:]
-	}
-	// Legacy stores sealed only the 48-byte traffic key.
-	if len(family) == 0 {
+	} else {
 		family = make([]byte, 32)
 		defer clear(family)
 		if _, err = rand.Read(family); err != nil {
@@ -255,29 +253,14 @@ func (s *SQLite) LookupScoped(ctx context.Context, token, scope string) (session
 		return session.Context{}, err
 	}
 	plain, err := s.open(blob, []byte(hash))
-	if err != nil || (len(plain) != 48 && len(plain) != 80) {
+	if err != nil || len(plain) != 80 {
 		return session.Context{}, fmt.Errorf("stored context integrity failure")
 	}
 	defer clear(plain)
 	key := append([]byte(nil), plain[:48]...)
 	binding := ""
 	if scope != "" && state == 0 {
-		family := plain[48:]
-		if len(family) == 0 {
-			family = make([]byte, 32)
-			defer clear(family)
-			if _, err = rand.Read(family); err != nil {
-				return session.Context{}, err
-			}
-			upgraded, e := s.sealContext(key, family, hash)
-			if e != nil {
-				return session.Context{}, e
-			}
-			if _, e = tx.ExecContext(ctx, "UPDATE sessions SET key_cipher=? WHERE token_hash=?", upgraded, hash); e != nil {
-				return session.Context{}, e
-			}
-		}
-		binding = session.Binding(family, scope)
+		binding = session.Binding(plain[48:], scope)
 	}
 	// Lookup renews inactivity expiry without changing token, key or generation.
 	// Never shorten a previously granted expiry after clock/TTL changes.

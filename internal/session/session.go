@@ -32,7 +32,8 @@ type Context struct {
 // denies key access, while Invalidate retains a key only for terminal responses.
 type Service interface {
 	Create(context.Context, []byte) (Context, error)
-	Lookup(context.Context, string) (Context, error)
+	LookupScoped(context.Context, string, string) (Context, error)
+	Renew(context.Context, string, []byte) (Context, error)
 	Revoke(context.Context, string) error
 	Invalidate(context.Context, string) error
 	Ping(context.Context) error

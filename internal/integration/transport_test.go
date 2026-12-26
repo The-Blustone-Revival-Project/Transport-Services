@@ -234,9 +234,15 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Renew an independent session. The original token is still needed for
+	// the concurrency and replay assertions below.
+	parent, err := aClient.Create(t.Context(), key[:])
+	if err != nil {
+		t.Fatal(err)
+	}
 	rekeyRequest, _ := http.NewRequest("POST", b.URL+"/shared_secret/Exchange", bytes.NewReader(rekeyCipher))
 	rekeyRequest.Header.Set("Content-Type", "application/octet-stream")
-	rekeyRequest.Header.Set("PV-AccessToken", token)
+	rekeyRequest.Header.Set("PV-AccessToken", parent.Token)
 	rekeyRequest.Header.Set("PV-Signature", protocol.Sign(key[:], rekeyForm))
 	rekeyResponse, err := http.DefaultClient.Do(rekeyRequest)
 	if err != nil {
@@ -256,7 +262,10 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	newKey := sha512.Sum384(newShared)
-	if rekeyResponse.Header.Get("PV-AccessToken") == token || !protocol.Verify(newKey[:], rekeyBody, rekeyResponse.Header.Get("PV-Signature")) {
+	if _, e := bClient.Lookup(t.Context(), parent.Token); e == nil {
+		t.Fatal("renewed token still accepted")
+	}
+	if rekeyResponse.Header.Get("PV-AccessToken") == parent.Token || !protocol.Verify(newKey[:], rekeyBody, rekeyResponse.Header.Get("PV-Signature")) {
 		t.Fatal("re-exchange did not create a fresh independent context")
 	}
 	var wg sync.WaitGroup
@@ -391,11 +400,6 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 	if err := store.ConfigureRate(false, 1, time.Minute, 26); err != nil {
 		t.Fatal(err)
 	}
-	config.PreserveSession = true
-	scoped, err := adapter.New(config, bClient, logger, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	encrypted, e := protocol.Encrypt(newKey[:], rekeyForm)
 	if e != nil {
 		t.Fatal(e)
@@ -405,7 +409,7 @@ func TestTwoAdaptersRealMTLSAndSQLite(t *testing.T) {
 	renew.Header.Set("PV-AccessToken", rateToken)
 	renew.Header.Set("PV-Signature", protocol.Sign(newKey[:], rekeyForm))
 	result := httptest.NewRecorder()
-	scoped.ServeHTTP(result, renew)
+	bh.ServeHTTP(result, renew)
 	nextToken := result.Header().Get("PV-AccessToken")
 	current, err := bClient.LookupScoped(t.Context(), nextToken, "world:4")
 	if err != nil || result.Code != 200 || nextToken == rateToken || current.Binding != oldScope.Binding || bytes.Equal(current.Key, oldScope.Key) {

@@ -3,7 +3,6 @@ package adapter
 
 import (
 	"bytes"
-	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"blustone-transport/internal/app"
 	"blustone-transport/internal/devpki"
 	"blustone-transport/internal/secure"
 	"blustone-transport/internal/storage"
@@ -60,7 +60,7 @@ func TestWorldDestinations(t *testing.T) {
 	cfg := Config{
 		Backends:      map[string]string{"pv": upstream("pv"), "a": upstream("a"), "b": upstream("b")},
 		BackendTLS:    map[string]BackendTLS{"a": identity, "b": identity, "pv": login},
-		Groups:        map[string]Group{"game": {Backend: "a", Paths: []string{"/mission/Start"}}},
+		Groups:        map[string]Group{"game": {Paths: []string{"/mission/Start"}}},
 		Routes:        []Route{{Path: "/mission/Start", ReplayGuard: &guard, ReplayScope: "shared"}, {Path: "/v2/account/Login", Backend: "pv"}, {Path: "/account/ConfirmNickname", Backend: "pv"}},
 		PlatformHosts: []string{"pv.example"},
 		Worlds:        map[string]World{"test.example": {4, "a"}, "second.example": {5, "b"}},
@@ -106,19 +106,15 @@ func TestWorldDestinations(t *testing.T) {
 }
 
 func TestExampleWorldProfile(t *testing.T) {
-	raw, err := os.ReadFile("../../config/routes.worlds.example.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var c Config
-	if err = json.Unmarshal(raw, &c); err != nil {
+	if err := app.JSONFile("../../config/routes.worlds.example.json", &c); err != nil {
 		t.Fatal(err)
 	}
 	routes, err := compileRoutes(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &Handler{routes: routes, sessions: &storage.SQLite{}, routeWorlds: true}
+	h := &Handler{routes: routes, sessions: &storage.SQLite{}}
 	if err = h.configureHosts(c); err != nil {
 		t.Fatal(err)
 	}
@@ -132,8 +128,31 @@ func TestExampleWorldProfile(t *testing.T) {
 			t.Fatal("promotion not scoped to world", host)
 		}
 	}
+	login := c.BackendTLS["platform"]
+	login.PlatformLogin = false
+	c.BackendTLS["platform"] = login
+	if e := h.configureHosts(c); e == nil {
+		t.Fatal("unbound login configuration accepted")
+	}
+	c.Groups["game"] = Group{Backend: "game"}
+	if _, err = compileRoutes(c); err == nil {
+		t.Fatal("default game destination accepted")
+	}
+	delete(c.Groups, "game")
 	c.Routes = append(c.Routes, Route{Path: "/card_handler/RankUpEquipment", Backend: "platform"})
 	if _, err = compileRoutes(c); err == nil {
 		t.Fatal("world override redirected to platform")
+	}
+}
+
+func TestRemovedAdapterOptionsRejected(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "routes.json")
+	for _, old := range []string{`{"preserve_session":false}`, `{"backend_tls":{"world":{"session_binding":true}}}`} {
+		if err := os.WriteFile(path, []byte(old), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := app.JSONFile(path, &Config{}); err == nil {
+			t.Fatal("obsolete transport option silently accepted")
+		}
 	}
 }

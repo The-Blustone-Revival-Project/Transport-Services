@@ -5,9 +5,6 @@
 package adapter
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -27,15 +24,12 @@ import (
 // Handler authenticates public transport before any application request is sent.
 type Handler struct {
 	hosts                       map[string]destination
-	preserveSession             bool
-	routeWorlds                 bool
 	sessions                    session.Service
 	replay                      session.ReplayService
 	replayLease                 int
 	routes                      map[string]compiledRoute
 	client                      *http.Client
 	backendClients              map[string]*http.Client
-	bindingScopes               map[string]string
 	requestLimit, responseLimit int64
 }
 
@@ -73,13 +67,6 @@ func New(config Config, sessions session.Service, logger *slog.Logger, transport
 	if err != nil {
 		return nil, err
 	}
-	h.bindingScopes = make(map[string]string)
-	for name, settings := range config.BackendTLS {
-		if settings.SessionBinding {
-			h.bindingScopes[name] = name + "\x00" + config.Backends[name]
-		}
-	}
-	h.routeWorlds = len(config.Worlds) > 0
 	if err = h.configureHosts(config); err != nil {
 		return nil, err
 	}
@@ -88,14 +75,6 @@ func New(config Config, sessions session.Service, logger *slog.Logger, transport
 		known[path] = true
 	}
 	return observability.HTTP(logger, known, false, h), nil
-}
-
-// A private correlation value, never an account credential. Include the
-// destination so unrelated services cannot join their session histories.
-func backendBinding(key []byte, token, scope string) string {
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte("blustone/backend-session/v1\x00" + scope + "\x00" + token))
-	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func publicError(w http.ResponseWriter, status, code int) {
@@ -169,11 +148,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			publicError(w, 400, resultInvalidParam)
 			return
 		}
-		if route.Scope != "" {
-			ctx, err = h.sessions.(session.ScopedStore).LookupScoped(r.Context(), r.Header.Get("PV-AccessToken"), route.Scope)
-		} else {
-			ctx, err = h.sessions.Lookup(r.Context(), r.Header.Get("PV-AccessToken"))
-		}
+		ctx, err = h.sessions.LookupScoped(r.Context(), r.Header.Get("PV-AccessToken"), route.Scope)
 		if errors.Is(err, session.ErrNotFound) {
 			publicError(w, 401, 3)
 			return
@@ -262,8 +237,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		request.Header.Set("X-Blustone-Session", ctx.Binding)
-	} else if scope := h.bindingScopes[route.Backend]; scope != "" && route.Protected && ctx.Token != "" {
-		request.Header.Set("X-Blustone-Session", backendBinding(ctx.Key, ctx.Token, scope))
 	}
 	client := h.client
 	if specific := h.backendClients[route.Backend]; specific != nil {
@@ -337,7 +310,7 @@ func (h *Handler) exchange(w http.ResponseWriter, r *http.Request, body []byte) 
 	// a context. Authenticate with the old context, then return the new raw DER
 	// signed with the newly derived key. Other in-flight old requests may finish.
 	if media == "application/octet-stream" {
-		old, e := h.sessions.Lookup(r.Context(), r.Header.Get("PV-AccessToken"))
+		old, e := h.sessions.LookupScoped(r.Context(), r.Header.Get("PV-AccessToken"), "")
 		if errors.Is(e, session.ErrNotFound) {
 			publicError(w, 401, 3)
 			return
@@ -380,13 +353,8 @@ func (h *Handler) exchange(w http.ResponseWriter, r *http.Request, body []byte) 
 	}
 	defer clear(key)
 	var ctx session.Context
-	if parent != "" && h.preserveSession {
-		store, ok := h.sessions.(session.ScopedStore)
-		if !ok {
-			publicError(w, 503, resultServerFailure)
-			return
-		}
-		ctx, err = store.Renew(r.Context(), parent, key)
+	if parent != "" {
+		ctx, err = h.sessions.Renew(r.Context(), parent, key)
 	} else {
 		ctx, err = h.sessions.Create(r.Context(), key)
 	}

@@ -24,7 +24,10 @@ type noSessions struct{}
 func (noSessions) Create(context.Context, []byte) (session.Context, error) {
 	return session.Context{}, session.ErrNotFound
 }
-func (noSessions) Lookup(context.Context, string) (session.Context, error) {
+func (noSessions) LookupScoped(context.Context, string, string) (session.Context, error) {
+	return session.Context{}, session.ErrNotFound
+}
+func (noSessions) Renew(context.Context, string, []byte) (session.Context, error) {
 	return session.Context{}, session.ErrNotFound
 }
 func (noSessions) Revoke(context.Context, string) error     { return nil }

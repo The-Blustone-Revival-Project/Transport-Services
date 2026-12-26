@@ -2,7 +2,6 @@
 package session
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,11 +30,4 @@ func Binding(family []byte, scope string) string {
 	mac := hmac.New(sha256.New, family)
 	mac.Write([]byte("blustone/session/v2\x00" + scope))
 	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// These extensions keep legacy stores usable for unbound routes. A requested
-// scope or a protected renewal must never silently fall back to a fresh login.
-type ScopedStore interface {
-	LookupScoped(context.Context, string, string) (Context, error)
-	Renew(context.Context, string, []byte) (Context, error)
 }

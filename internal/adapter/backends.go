@@ -20,11 +20,8 @@ func backendClients(config Config, fallback http.RoundTripper, timeout time.Dura
 		if settings.CAFile == "" || (settings.CertFile == "") != (settings.KeyFile == "") {
 			return nil, errors.New("backend_tls requires a CA file and a complete optional certificate/key pair")
 		}
-		if settings.PlatformLogin && (settings.CertFile == "" || settings.SessionBinding) {
-			return nil, errors.New("platform_login requires a dedicated mTLS identity without legacy binding")
-		}
-		if settings.SessionBinding && settings.CertFile == "" {
-			return nil, errors.New("session_binding requires a dedicated mTLS client identity")
+		if settings.PlatformLogin && settings.CertFile == "" {
+			return nil, errors.New("platform_login requires a dedicated mTLS identity")
 		}
 		base, ok := fallback.(*http.Transport)
 		if !ok {

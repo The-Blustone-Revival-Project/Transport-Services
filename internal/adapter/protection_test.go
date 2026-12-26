@@ -99,7 +99,7 @@ type outageSessions struct {
 	down atomic.Bool
 }
 
-func (s *outageSessions) Lookup(context.Context, string) (session.Context, error) {
+func (s *outageSessions) LookupScoped(context.Context, string, string) (session.Context, error) {
 	if s.down.Load() {
 		return session.Context{}, errors.New("synthetic unavailable store")
 	}

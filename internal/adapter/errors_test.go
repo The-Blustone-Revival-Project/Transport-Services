@@ -27,7 +27,7 @@ type failureSessions struct {
 	key []byte
 }
 
-func (s failureSessions) Lookup(context.Context, string) (session.Context, error) {
+func (s failureSessions) LookupScoped(context.Context, string, string) (session.Context, error) {
 	return session.Context{Token: "synthetic", Key: bytes.Clone(s.key)}, nil
 }
 

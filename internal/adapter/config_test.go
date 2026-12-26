@@ -36,7 +36,7 @@ func TestCatalogGroupsAndOverrides(t *testing.T) {
 	if len(seen) != 275 {
 		t.Fatalf("catalog count %d", len(seen))
 	}
-	c := Config{Backends: map[string]string{"world": "https://world.example"}, Groups: map[string]Group{"game": {Backend: "world"}}, Routes: []Route{{Path: "/card_handler/ToggleLock", Upstream: "https://special.example/lock", Response: "data"}}}
+	c := Config{Worlds: map[string]World{"world.example": {ID: 4, Backend: "world"}}, Routes: []Route{{Path: "/card_handler/ToggleLock", Response: "data"}}}
 	routes, err := compileRoutes(c)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestCatalogGroupsAndOverrides(t *testing.T) {
 		}
 	}
 	r := routes["/card_handler/ToggleLock"]
-	if r.Upstream != "https://special.example/lock" || r.Response != "data" {
+	if r.Upstream != "" || !r.Game || r.Response != "data" {
 		t.Fatal(r)
 	}
 }
@@ -58,6 +58,7 @@ func TestCatalogGroupsAndOverrides(t *testing.T) {
 func TestInvalidRouteConfiguration(t *testing.T) {
 	plain := false
 	cases := []Config{
+		{Backends: map[string]string{"world": "https://world.example"}, Groups: map[string]Group{"game": {Backend: "world"}}},
 		{Routes: []Route{{Path: "/game", Upstream: "https://world.example/game", Protected: &plain}}},
 		{Routes: []Route{{Path: "/shared_secret/Exchange", Upstream: "https://world.example"}}},
 		{Backends: map[string]string{"x": "https://world.example/path"}},

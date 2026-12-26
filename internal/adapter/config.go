@@ -33,7 +33,7 @@ type Route struct {
 // Group expands a documented catalog name, or an explicit path subset, into
 // exact routes. It never grants a wildcard prefix or adds backend business logic.
 type Group struct {
-	Backend  string   `json:"backend"`
+	Backend  string   `json:"backend,omitempty"`
 	Response string   `json:"response,omitempty"`
 	Paths    []string `json:"paths,omitempty"` // nil selects the documented group's catalog
 }
@@ -41,11 +41,10 @@ type Group struct {
 // BackendTLS replaces the shared backend TLS settings for one named backend.
 // CAFile is required; CertFile and KeyFile are an optional client identity pair.
 type BackendTLS struct {
-	PlatformLogin  bool   `json:"platform_login,omitempty"`
-	SessionBinding bool   `json:"session_binding,omitempty"`
-	CertFile       string `json:"cert_file,omitempty"`
-	KeyFile        string `json:"key_file,omitempty"`
-	CAFile         string `json:"ca_file"`
+	PlatformLogin bool   `json:"platform_login,omitempty"`
+	CertFile      string `json:"cert_file,omitempty"`
+	KeyFile       string `json:"key_file,omitempty"`
+	CAFile        string `json:"ca_file"`
 }
 
 // World maps a public hostname to a logical PV world and a fixed private backend.
@@ -56,7 +55,6 @@ type World struct {
 
 // Config is loaded once at startup. File paths resolve relative to ROUTES_FILE.
 type Config struct {
-	PreserveSession  bool                  `json:"preserve_session,omitempty"`
 	Worlds           map[string]World      `json:"worlds,omitempty"`
 	PlatformHosts    []string              `json:"platform_hosts,omitempty"`
 	BackendTLS       map[string]BackendTLS `json:"backend_tls,omitempty"`
@@ -166,7 +164,7 @@ func compileRoutes(config Config) (map[string]compiledRoute, error) {
 			result.Upstream = route.Upstream
 			result.Backend = ""
 		}
-		if !validDestination(result.Upstream, false) {
+		if !result.Game && !validDestination(result.Upstream, false) {
 			return compiledRoute{}, errors.New("invalid or missing upstream")
 		}
 		if route.Response != "" {
@@ -181,10 +179,26 @@ func compileRoutes(config Config) (map[string]compiledRoute, error) {
 	for name := range config.Groups {
 		names = append(names, name)
 	}
+	// A world has no default destination. Compile the game catalog once,
+	// then select the origin by the incoming Host for each request.
+	if len(config.Worlds) > 0 {
+		if _, explicit := config.Groups["game"]; !explicit {
+			names = append(names, "game")
+		}
+	}
 	sort.Strings(names)
 	for _, name := range names {
 		group := config.Groups[name]
-		if _, ok := config.Backends[group.Backend]; !ok {
+		var template *compiledRoute
+		if name == "game" && len(config.Worlds) > 0 {
+			if group.Backend != "" {
+				return nil, errors.New("game destinations belong in worlds")
+			}
+			template = &compiledRoute{Game: true, Protected: true, Response: "envelope"}
+		} else if name == "game" && !strings.HasPrefix(config.Backends[group.Backend], "http://") {
+			// Only the isolated HTTP demo and guest lab use a fixed mock.
+			return nil, errors.New("configure the game catalog through worlds")
+		} else if _, ok := config.Backends[group.Backend]; !ok {
 			return nil, errors.New("group references undefined backend")
 		}
 		paths := group.Paths
@@ -202,11 +216,10 @@ func compileRoutes(config Config) (map[string]compiledRoute, error) {
 			if _, exists := out[path]; exists {
 				return nil, errors.New("route belongs to multiple configured groups")
 			}
-			route, err := resolve(Route{Path: path, Backend: group.Backend, Response: group.Response}, nil)
+			route, err := resolve(Route{Path: path, Backend: group.Backend, Response: group.Response}, template)
 			if err != nil {
 				return nil, err
 			}
-			route.Game = name == "game"
 			out[path] = route
 		}
 	}
@@ -220,7 +233,7 @@ func compileRoutes(config Config) (map[string]compiledRoute, error) {
 		if value, ok := out[route.Path]; ok {
 			prior = &value
 		}
-		if len(config.Worlds) > 0 && prior != nil && prior.Game && (route.Backend != "" || route.Upstream != "") {
+		if prior != nil && prior.Game && (route.Backend != "" || route.Upstream != "") {
 			return nil, errors.New("world routes cannot override destinations")
 		}
 		compiled, err := resolve(route, prior)

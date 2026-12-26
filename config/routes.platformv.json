@@ -3,8 +3,7 @@
   "max_request_bytes": 1048576,
   "max_response_bytes": 8388608,
   "backends": {
-    "platform": "https://accounts:8090",
-    "game": "https://game.example.invalid"
+    "platform": "https://accounts:8090"
   },
   "routes": [
     {
@@ -58,9 +57,6 @@
     "account": {
       "backend": "platform"
     },
-    "game": {
-      "backend": "game"
-    },
     "message": {
       "backend": "platform"
     },
@@ -81,7 +77,8 @@
     "platform": {
       "ca_file": "/certs/ca.crt",
       "cert_file": "/certs/client.crt",
-      "key_file": "/certs/client.key"
+      "key_file": "/certs/client.key",
+      "platform_login": true
     }
   }
 }
