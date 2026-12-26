@@ -55,6 +55,7 @@ type World struct {
 
 // Config is loaded once at startup. File paths resolve relative to ROUTES_FILE.
 type Config struct {
+	ClientIP         ClientIPConfig        `json:"client_ip,omitzero"`
 	Worlds           map[string]World      `json:"worlds,omitempty"`
 	PlatformHosts    []string              `json:"platform_hosts,omitempty"`
 	BackendTLS       map[string]BackendTLS `json:"backend_tls,omitempty"`

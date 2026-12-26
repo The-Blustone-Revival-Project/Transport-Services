@@ -43,6 +43,13 @@ func TestWorldDestinations(t *testing.T) {
 		}
 		s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
+			expectedIP := ""
+			if label == "pv" && (r.URL.Path == "/v2/account/Login" || r.URL.Path == "/v2/account/RegisterGuest") {
+				expectedIP = "192.0.2.55"
+			}
+			if r.Header.Get(clientIPHeader) != expectedIP {
+				t.Error("wrong client IP boundary", label, r.URL.Path)
+			}
 			handles[label] = append(handles[label], r.Header.Get("X-Blustone-Session"))
 			mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
@@ -61,7 +68,7 @@ func TestWorldDestinations(t *testing.T) {
 		Backends:      map[string]string{"pv": upstream("pv"), "a": upstream("a"), "b": upstream("b")},
 		BackendTLS:    map[string]BackendTLS{"a": identity, "b": identity, "pv": login},
 		Groups:        map[string]Group{"game": {Paths: []string{"/mission/Start"}}},
-		Routes:        []Route{{Path: "/mission/Start", ReplayGuard: &guard, ReplayScope: "shared"}, {Path: "/v2/account/Login", Backend: "pv"}, {Path: "/account/ConfirmNickname", Backend: "pv"}},
+		Routes:        []Route{{Path: "/mission/Start", ReplayGuard: &guard, ReplayScope: "shared"}, {Path: "/v2/account/Login", Backend: "pv"}, {Path: "/v2/account/RegisterGuest", Backend: "pv"}, {Path: "/account/ConfirmNickname", Backend: "pv"}},
 		PlatformHosts: []string{"pv.example"},
 		Worlds:        map[string]World{"test.example": {4, "a"}, "second.example": {5, "b"}},
 	}
@@ -73,6 +80,8 @@ func TestWorldDestinations(t *testing.T) {
 		t.Helper()
 		req := protectedRequest(t, key)
 		req.Host = host
+		req.RemoteAddr = "192.0.2.55:1874"
+		req.Header.Set(clientIPHeader, "198.51.100.2")
 		req.Header.Set("PV-AccessToken", session.Token)
 		req.Header.Set("X-Forwarded-Host", "test.example")
 		req.Header.Set("X-Blustone-Session", "bogus")
@@ -84,6 +93,7 @@ func TestWorldDestinations(t *testing.T) {
 		}
 	}
 	call("pv.example", "/v2/account/Login", 200)
+	call("pv.example", "/v2/account/RegisterGuest", 200)
 	call("pv.example", "/account/ConfirmNickname", 200)
 	call("pv.example", "/mission/Start", 404)
 	call("unknown.example", "/mission/Start", 404)
@@ -92,7 +102,7 @@ func TestWorldDestinations(t *testing.T) {
 	call("second.example", "/mission/Start", 200)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(handles["a"]) != 1 || len(handles["b"]) != 1 || len(handles["pv"]) != 2 || handles["pv"][1] != "" {
+	if len(handles["a"]) != 1 || len(handles["b"]) != 1 || len(handles["pv"]) != 3 || handles["pv"][1] != handles["pv"][0] || handles["pv"][2] != "" {
 		t.Fatal("wrong destination, binding leak, or replay collision")
 	}
 	seen := map[string]bool{}

@@ -23,6 +23,7 @@ import (
 
 // Handler authenticates public transport before any application request is sent.
 type Handler struct {
+	clientIP                    ClientIPConfig
 	hosts                       map[string]destination
 	sessions                    session.Service
 	replay                      session.ReplayService
@@ -35,6 +36,9 @@ type Handler struct {
 
 // New validates routes and loads backend TLS identities before serving traffic.
 func New(config Config, sessions session.Service, logger *slog.Logger, transport http.RoundTripper) (http.Handler, error) {
+	if err := config.ClientIP.validate(); err != nil {
+		return nil, err
+	}
 	timeout, err := config.Timeout()
 	if err != nil {
 		return nil, err
@@ -56,6 +60,7 @@ func New(config Config, sessions session.Service, logger *slog.Logger, transport
 		return nil, err
 	}
 	h := &Handler{sessions: sessions, routes: routes, requestLimit: config.MaxRequestBytes, responseLimit: config.MaxResponseBytes, client: &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	h.clientIP = config.ClientIP
 	h.replay, _ = sessions.(session.ReplayService)
 	h.replayLease = int((timeout+time.Second-1)/time.Second) + 10
 	for _, route := range routes {
@@ -237,6 +242,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		request.Header.Set("X-Blustone-Session", ctx.Binding)
+		// Only configureHosts can grant the dedicated platform login scope.
+		if route.Scope == "platform" && route.Protected && strings.HasPrefix(route.Upstream, "https://") {
+			h.clientIP.forward(request.Header, r)
+		}
 	}
 	client := h.client
 	if specific := h.backendClients[route.Backend]; specific != nil {

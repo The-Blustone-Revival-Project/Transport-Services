@@ -155,3 +155,39 @@ The bundled `account` group excludes `/v2/account/BindSNS`, `/account/Unbind` an
 Protected renewal uses `POST /v1/sessions/renew` with the old token and newly negotiated key on the private API. Both `create` and `lookup` are required. A fresh exchange creates an unrelated family. Only authenticated renewal preserves it, with a new traffic key and token. If a guarded operation is pending, the exchange returns HTTP 503 without retiring its token. Retry the exchange after completion. An uncertain result still requires recovery. Each token retains independent rate and replay accounting. World ID separates guarded replies even for matching paths and replay scopes.
 
 Run matching versions of the session service and adapters. Use a fresh Transport database for this release. Drain pending guarded requests before switching, and keep previous snapshots private. New clients must exchange keys and log in again. Player accounts and inventory live in separate databases. The sealed session record contains a 32-byte family alongside the 48-byte traffic key. Keep keys, aliases and lookup payloads out of logs. Only trusted adapters may receive them.
+
+## Client address for PV supply times
+
+Configure `client_ip` once at the top level of the adapter configuration.
+When Transport accepts direct connections, the default `{"source":"socket"}`
+uses the peer address. Public headers are ignored.
+
+For Azure Front Door through Caddy, use the following example, replacing
+the example IP with Caddy's actual stable address as seen by Transport.
+
+```json
+{
+  "client_ip": {
+    "source": "trusted_proxy",
+    "header": "X-Azure-SocketIP",
+    "trusted_proxies": ["172.19.0.5/32"]
+  }
+}
+```
+
+Allow only the immediate proxy's address or narrowly scoped CIDRs. At
+the origin, restrict ingress to the intended Front Door instance and
+verify its identity before passing [the Front Door socket IP](https://learn.microsoft.com/en-us/azure/frontdoor/front-door-http-headers-protocol)
+to Transport. The proxy must supply a single authoritative value, replacing
+any caller input. A shared proxy network with unrelated senders is unsafe.
+For another gateway, use a single-address header that it overwrites.
+Lists, ports, invalid IPs, private addresses and untrusted peers produce
+no hint. Proxy mode never falls back to locating the proxy itself.
+
+Transport creates a fresh `X-Blustone-Client-IP` only on protected mTLS
+`platform_login` requests to `/v2/account/RegisterGuest` and
+`/v2/account/Login`. Other routes and game worlds receive no hint. The
+adapter never forwards a caller's own version of that internal header.
+PV optionally estimates the player's time zone locally. This hint
+does not authenticate a player or select their profile flag. Keep the
+address out of request logs, metrics, traces and replay records.
