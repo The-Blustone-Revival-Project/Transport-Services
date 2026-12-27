@@ -148,6 +148,44 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		defer clear(out.Key)
 		reply(w, 201, out)
 	})))
+	// PV may identify a family. Only the isolated socket adapter may
+	// retrieve a frame key. Neither grant permits renewal or HTTP lookup.
+	for _, op := range []string{"identify", "chat-key"} {
+		mux.HandleFunc("POST /v1/sessions/"+op, guard(op, func(w http.ResponseWriter, r *http.Request) {
+			var in struct {
+				Token string `json:"token"`
+			}
+			if !decode(w, r, &in) {
+				return
+			}
+			if len(in.Token) != 43 && !(op == "identify" && len(in.Token) == 64) {
+				fail(w, 404, "context_unavailable")
+				return
+			}
+			inspector, ok := store.(interface {
+				Inspect(context.Context, string) ([]byte, []byte, time.Time, error)
+			})
+			if !ok {
+				fail(w, 503, "inspection_unavailable")
+				return
+			}
+			key, family, expiry, err := inspector.Inspect(r.Context(), in.Token)
+			defer clear(key)
+			if errors.Is(err, session.ErrNotFound) {
+				fail(w, 404, "context_unavailable")
+				return
+			}
+			if err != nil {
+				fail(w, 503, "store_unavailable")
+				return
+			}
+			if op == "identify" {
+				reply(w, 200, map[string]any{"family_hash": family, "expires_at": expiry})
+				return
+			}
+			reply(w, 200, map[string]any{"key": key, "expires_at": expiry})
+		}))
+	}
 	mux.HandleFunc("POST /v1/sessions/lookup", guard("lookup", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Scope string `json:"scope,omitempty"`
@@ -267,7 +305,7 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		}
 		reply(w, 200, map[string]string{"status": "ready"})
 	}))
-	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/renew": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true, "/v1/sessions/invalidate": true, "/v1/sessions/rate": true, "/v1/replays/begin": true, "/v1/replays/complete": true}, true, mux)
+	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/renew": true, "/v1/sessions/identify": true, "/v1/sessions/chat-key": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true, "/v1/sessions/invalidate": true, "/v1/sessions/rate": true, "/v1/replays/begin": true, "/v1/replays/complete": true}, true, mux)
 }
 
 type Client struct {

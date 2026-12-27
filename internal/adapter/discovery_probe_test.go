@@ -39,6 +39,9 @@ func TestDiscoveryGETProbe(t *testing.T) {
 					t.Error("probe did not use exact POST contract")
 				}
 				b, _ := io.ReadAll(r.Body)
+				if r.Header.Get("X-Blustone-Discovery-Probe") != "1" {
+					t.Error("unmarked synthetic discovery request")
+				}
 				if string(b) != "app_code=_SR&res_ver=0&lang=en" {
 					t.Error("probe used caller metadata")
 				}

@@ -43,6 +43,8 @@ func (h *Handler) discoveryProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("Accept", "application/json")
+	// Only this synthetic POST carries the marker. Client version zero is legitimate.
+	request.Header.Set("X-Blustone-Discovery-Probe", "1")
 	client := h.client
 	if specific := h.backendClients[route.Backend]; specific != nil {
 		client = specific

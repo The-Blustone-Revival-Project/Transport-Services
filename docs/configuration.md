@@ -191,3 +191,13 @@ adapter never forwards a caller's own version of that internal header.
 PV optionally estimates the player's time zone locally. This hint
 does not authenticate a player or select their profile flag. Keep the
 address out of request logs, metrics, traces and replay records.
+
+## Game Chat adapter
+
+Build COMMAND=websocket-adapter with CHAT_CONFIG pointing to the adapter
+JSON supplied in Game-Chat/config. The session grants identify (PV) and
+chat-key (trusted adapter) are independent read-only operations. Neither
+refreshes session inactivity. Only the adapter needs key material. Configure
+CHAT_QUEUE_ORIGIN, CHAT_QUEUE_CA, CHAT_QUEUE_CERT and CHAT_QUEUE_KEY on the
+session service for rotation and revocation events. Keep public discovery
+disabled until the client's upgrade token has a protected first hop.

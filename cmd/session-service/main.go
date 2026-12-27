@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"blustone-transport/internal/app"
@@ -72,6 +73,30 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("transport_policy", "rate_limit_enabled", enabled, "rate_limit_requests", requests, "rate_window_ms", window.Milliseconds(), "rate_limit_result_code", code, "replay_cache_durable", durable, "replay_cache_ttl_ms", cacheTTL.Milliseconds(), "replay_cache_max_bytes", maxBytes)
+	if origin := os.Getenv("CHAT_QUEUE_ORIGIN"); origin != "" {
+		tc, e := secure.Client(os.Getenv("CHAT_QUEUE_CERT"), os.Getenv("CHAT_QUEUE_KEY"), os.Getenv("CHAT_QUEUE_CA"))
+		if e != nil || !strings.HasPrefix(origin, "https://") || store.EnableChat(ctx) != nil {
+			logger.Error("invalid_chat_queue")
+			os.Exit(1)
+		}
+		client := &http.Client{Transport: &http.Transport{TLSClientConfig: tc}, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		if mode.workers {
+			go func() {
+				t := time.NewTicker(3 * time.Second)
+				defer t.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-t.C:
+						if store.PublishChat(ctx, client, strings.TrimSuffix(origin, "/")+"/v1/game-chat-revoke/submit") != nil {
+							logger.Warn("chat_revocation_pending")
+						}
+					}
+				}
+			}()
+		}
+	}
 	if !mode.api {
 		runCleanup(ctx, store, logger, "startup")
 		periodicCleanup(ctx, store, logger)

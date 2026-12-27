@@ -77,6 +77,9 @@ func TestDiscoveryForwardingHasNoSessionDependency(t *testing.T) {
 	const response = `{"result_code":1002,"ret_data":{"res_ver":9007199254740993,"pv_url":"https://example.test"}}`
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		if r.Header.Get("X-Blustone-Discovery-Probe") != "" {
+			t.Error("client supplied probe marker reached PV")
+		}
 		if string(body) != "res_ver=7" || r.URL.Path != "/launcher/GetBaseInfo" {
 			t.Error("discovery request altered")
 		}
@@ -88,6 +91,7 @@ func TestDiscoveryForwardingHasNoSessionDependency(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest("POST", "/launcher/GetBaseInfo", strings.NewReader("res_ver=7"))
+	r.Header.Set("X-Blustone-Discovery-Probe", "1")
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)

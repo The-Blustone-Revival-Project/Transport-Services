@@ -89,6 +89,10 @@ func Encrypt(key, plaintext []byte) ([]byte, error) {
 // Open returns one generic error for padding and MAC failures. Callers must not
 // dispatch, parse or return decrypted data before both checks have succeeded.
 func Open(key, ciphertext []byte, signature string) ([]byte, error) {
+	return openVerified(key, ciphertext, func(message []byte) bool { return Verify(key, message, signature) })
+}
+
+func openVerified(key, ciphertext []byte, verify func([]byte) bool) ([]byte, error) {
 	if len(key) != KeySize || len(ciphertext) == 0 || len(ciphertext)%aes.BlockSize != 0 {
 		return nil, ErrInvalid
 	}
@@ -110,7 +114,7 @@ func Open(key, ciphertext []byte, signature string) ([]byte, error) {
 		return nil, ErrInvalid
 	}
 	message := out[:len(out)-padding]
-	if !Verify(key, message, signature) {
+	if !verify(message) {
 		clear(out)
 		return nil, ErrInvalid
 	}

@@ -338,3 +338,34 @@ func (s *SQLite) Stats(ctx context.Context) (Stats, error) {
 	}
 	return out, nil
 }
+
+// Inspect never renews inactivity. A timed-out replay lease blocks even
+// before housekeeping has marked the session recovery-only.
+func (s *SQLite) Inspect(ctx context.Context, token string) ([]byte, []byte, time.Time, error) {
+	hash, now := tokenHash(token), s.now().Unix()
+	if len(token) == 64 {
+		if _, e := hex.DecodeString(token); e != nil {
+			return nil, nil, time.Time{}, session.ErrNotFound
+		}
+		hash = token
+	} else if len(token) != 43 {
+		return nil, nil, time.Time{}, session.ErrNotFound
+	}
+	var blob []byte
+	var expiry int64
+	err := s.db.QueryRowContext(ctx, `SELECT key_cipher,expires_at FROM sessions WHERE token_hash=? AND revoked=0 AND expires_at>?
+ AND NOT EXISTS(SELECT 1 FROM replays WHERE session_hash=? AND state='pending' AND lease_until<=?)`, hash, now, hash, now).Scan(&blob, &expiry)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = session.ErrNotFound
+	}
+	if err != nil {
+		return nil, nil, time.Time{}, err
+	}
+	plain, err := s.open(blob, []byte(hash))
+	if err != nil || len(plain) != 80 {
+		return nil, nil, time.Time{}, errors.New("invalid sealed session")
+	}
+	defer clear(plain)
+	family := sha256.Sum256(plain[48:])
+	return append([]byte(nil), plain[:48]...), family[:], time.Unix(expiry, 0).UTC(), nil
+}
