@@ -201,3 +201,11 @@ refreshes session inactivity. Only the adapter needs key material. Configure
 CHAT_QUEUE_ORIGIN, CHAT_QUEUE_CA, CHAT_QUEUE_CERT and CHAT_QUEUE_KEY on the
 session service for rotation and revocation events. Keep public discovery
 disabled until the client's upgrade token has a protected first hop.
+
+## Native My Info browser adapter
+
+Set `web_host` to a dedicated public account hostname without a port, distinct from every native host. Configure a protected `/pv_account/get_token` on the dedicated `platform_login` mTLS backend. Grant only the trusted platform adapter `web` and `binding:platform` alongside its native operations. Configure the corresponding PV service with `WEB_TRANSPORT_ENABLED=true`.
+
+PV authorizes issuance using the native login family and OTP. Before returning a successful response the adapter registers a digest of the launch token against the current session using private `POST /v1/sessions/web`. The absolute lifetime comes from PV's `X-Blustone-Web-TTL` response header in seconds. The token itself is never used as a game credential. Only authenticated renewal moves the mapping to a successor. Neither a web lookup nor a page refresh extends native inactivity or browser elevation.
+
+Route GET `/web/account` on the trusted account host to the adapter. The first browser to redeem a launch binds it to a random Secure, HttpOnly, host-only device proof. A copied URL before first use is still a bearer. Do not retain query strings or cookies in logs. With the grant cookie present route GET `/web-api/me` and POST `/web-api/{link,country,export,delete,logout}` on that host to the adapter. PV verifies the additional browser cookie and CSRF token. Only an allowlisted mTLS adapter can present `X-Blustone-Web-Session`. No game family or native credential is returned to the browser. Independent OAuth completion and recovery traffic stays on PV's public listener.

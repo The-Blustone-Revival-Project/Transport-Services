@@ -59,6 +59,8 @@ func Open(path string, master []byte, ttl time.Duration) (*SQLite, error) {
 		 token_hash TEXT PRIMARY KEY, key_cipher BLOB NOT NULL,
 		 created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
 		 generation INTEGER NOT NULL DEFAULT 1, revoked INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE TABLE IF NOT EXISTS web_grants(alias TEXT PRIMARY KEY, parent TEXT NOT NULL, device TEXT NOT NULL DEFAULT '', expires INTEGER NOT NULL)`,
+		"CREATE INDEX IF NOT EXISTS web_parent ON web_grants(parent)",
 		"CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at)",
 		`CREATE TABLE IF NOT EXISTS rate_events(token_hash TEXT NOT NULL, at_ms INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(token_hash,at_ms))`,
 		"CREATE INDEX IF NOT EXISTS rate_events_time ON rate_events(at_ms)",
@@ -199,6 +201,13 @@ func (s *SQLite) create(ctx context.Context, parent string, key []byte) (session
 	if err != nil {
 		return session.Context{}, err
 	}
+	if parent != "" {
+		// Only authenticated renewal reaches this transaction. Do not reset the
+		// initial browser proof or absolute deadline when traffic keys change.
+		if _, err = tx.ExecContext(ctx, "UPDATE web_grants SET parent=? WHERE parent=?", hash, tokenHash(parent)); err != nil {
+			return session.Context{}, err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return session.Context{}, err
 	}
@@ -300,6 +309,9 @@ func (s *SQLite) Purge(ctx context.Context) error {
 func (s *SQLite) PurgeExpired(ctx context.Context) (int64, error) {
 	s.replay.Lock()
 	defer s.replay.Unlock()
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM web_grants WHERE expires<=? OR parent NOT IN (SELECT token_hash FROM sessions WHERE revoked=0 AND expires_at>?)", s.now().Unix(), s.now().Unix()); err != nil {
+		return 0, err
+	}
 	result, err := s.db.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at<=?", s.now().Unix())
 	if err != nil {
 		return 0, err

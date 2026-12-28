@@ -148,6 +148,27 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		defer clear(out.Key)
 		reply(w, 201, out)
 	})))
+	mux.HandleFunc("POST /v1/sessions/web", guard("web", func(w http.ResponseWriter, r *http.Request) {
+		var in session.WebGrant
+		if !decode(w, r, &in) {
+			return
+		}
+		service, ok := store.(session.WebService)
+		if !ok {
+			fail(w, 503, "store_unavailable")
+			return
+		}
+		expires, err := service.Web(r.Context(), in)
+		if errors.Is(err, session.ErrNotFound) {
+			fail(w, 404, "context_unavailable")
+			return
+		}
+		if err != nil {
+			fail(w, 503, "store_unavailable")
+			return
+		}
+		reply(w, 200, expires)
+	}))
 	// PV may identify a family. Only the isolated socket adapter may
 	// retrieve a frame key. Neither grant permits renewal or HTTP lookup.
 	for _, op := range []string{"identify", "chat-key"} {
@@ -305,7 +326,7 @@ func Handler(store session.Service, policy func() (Policy, error), logger *slog.
 		}
 		reply(w, 200, map[string]string{"status": "ready"})
 	}))
-	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/renew": true, "/v1/sessions/identify": true, "/v1/sessions/chat-key": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true, "/v1/sessions/invalidate": true, "/v1/sessions/rate": true, "/v1/replays/begin": true, "/v1/replays/complete": true}, true, mux)
+	return observability.HTTP(logger, map[string]bool{"/v1/sessions": true, "/v1/sessions/web": true, "/v1/sessions/renew": true, "/v1/sessions/identify": true, "/v1/sessions/chat-key": true, "/v1/sessions/lookup": true, "/v1/sessions/revoke": true, "/v1/sessions/invalidate": true, "/v1/sessions/rate": true, "/v1/replays/begin": true, "/v1/replays/complete": true}, true, mux)
 }
 
 type Client struct {
@@ -420,4 +441,10 @@ func (c *Client) BeginReplay(ctx context.Context, in session.ReplayRequest) (ses
 }
 func (c *Client) CompleteReplay(ctx context.Context, in session.ReplayCompletion) error {
 	return c.call(ctx, "POST", "/v1/replays/complete", in, nil)
+}
+
+func (c *Client) Web(ctx context.Context, g session.WebGrant) (int64, error) {
+	var expires int64
+	err := c.call(ctx, "POST", "/v1/sessions/web", g, &expires)
+	return expires, err
 }

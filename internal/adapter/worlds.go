@@ -60,7 +60,7 @@ func (h *Handler) configureHosts(c Config) error {
 			}
 			continue
 		}
-		if path != "/v2/account/Login" && path != "/v2/account/RegisterGuest" {
+		if path != "/v2/account/Login" && path != "/v2/account/RegisterGuest" && !(path == "/pv_account/get_token" && c.WebHost != "") {
 			continue
 		}
 		if !c.BackendTLS[route.Backend].PlatformLogin && (len(c.Worlds) > 0 || strings.HasPrefix(route.Upstream, "https://")) {

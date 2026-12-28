@@ -23,6 +23,7 @@ import (
 
 // Handler authenticates public transport before any application request is sent.
 type Handler struct {
+	web                         *webAdapter
 	clientIP                    ClientIPConfig
 	hosts                       map[string]destination
 	sessions                    session.Service
@@ -75,7 +76,24 @@ func New(config Config, sessions session.Service, logger *slog.Logger, transport
 	if err = h.configureHosts(config); err != nil {
 		return nil, err
 	}
+	if config.WebHost != "" {
+		route, ok := routes["/pv_account/get_token"]
+		svc, available := sessions.(session.WebService)
+		_, used := h.hosts[config.WebHost]
+		origin := strings.TrimRight(config.Backends[route.Backend], "/")
+		if !ok || used || !available || !validHost(config.WebHost) ||
+			!route.Protected || route.Game || route.Scope != "platform" ||
+			h.backendClients[route.Backend] == nil || route.Upstream != origin+"/pv_account/get_token" {
+			return nil, errors.New("invalid web adapter")
+		}
+		h.web = &webAdapter{config.WebHost, origin, h.backendClients[route.Backend], svc}
+	}
 	known := map[string]bool{"/shared_secret/Exchange": true}
+	if h.web != nil {
+		for path := range webRoutes {
+			known[path] = true
+		}
+	}
 	for path := range routes {
 		known[path] = true
 	}
@@ -92,6 +110,10 @@ func publicError(w http.ResponseWriter, status, code int) {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if h.web != nil && r.Host == h.web.host {
+		h.web.serve(w, r)
+		return
+	}
 	dest, allowed := h.destination(r.Host)
 	if !allowed && r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
 		publicError(w, 404, resultInvalidParam)
@@ -291,6 +313,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			failBackend(resultServerFailure)
 			return
 		}
+	}
+	if h.web != nil && r.URL.Path == "/pv_account/get_token" && !h.web.register(r, ctx.Token, result, response.Header) {
+		failBackend(resultServerFailure)
+		return
 	}
 	if route.ReplayGuard {
 		claim.Body = result
