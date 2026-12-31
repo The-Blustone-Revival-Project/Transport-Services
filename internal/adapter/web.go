@@ -54,6 +54,7 @@ func cookieValue(r *http.Request, name string) string {
 }
 
 var webRoutes = map[string]string{
+	"/web/fight-club": "GET", "/web-api/fight-club": "GET", "/web-api/fight-club/claim": "POST",
 	"/web/account": "GET", "/web-api/me": "GET", "/web-api/link": "POST",
 	"/web-api/country": "POST", "/web-api/delete": "POST", "/web-api/export": "POST", "/web-api/logout": "POST",
 }
@@ -64,7 +65,7 @@ var webRoutes = map[string]string{
 func (a *webAdapter) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-	open := r.URL.Path == "/web/account"
+	open := r.URL.Path == "/web/account" || r.URL.Path == "/web/fight-club"
 	method, ok := webRoutes[r.URL.Path]
 	if !ok {
 		http.NotFound(w, r)
@@ -142,8 +143,12 @@ func (a *webAdapter) serve(w http.ResponseWriter, r *http.Request) {
 				req.Header.Set(k, v)
 			}
 		}
-		if value := cookieValue(r, "__Host-pv_web"); value != "" {
-			req.AddCookie(&http.Cookie{Name: "__Host-pv_web", Value: value})
+		name := "__Host-pv_web"
+		if r.URL.Path == "/web-api/fight-club" || r.URL.Path == "/web-api/fight-club/claim" {
+			name = "__Host-pv_event"
+		}
+		if value := cookieValue(r, name); value != "" {
+			req.AddCookie(&http.Cookie{Name: name, Value: value})
 		}
 	}
 	req.Header.Set("X-Blustone-Web-Session", alias)

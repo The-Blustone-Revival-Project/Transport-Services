@@ -51,6 +51,15 @@ func TestWebAdapter(t *testing.T) {
 		if r.Header.Get("X-Blustone-Web-Session") != session.WebDigest(token) || r.URL.Query().Has("web_token") || r.Header.Get("X-Blustone-Session") != "" || r.Host != "accounts.example" {
 			t.Error("bad forwarding")
 		}
+		if r.URL.Path == "/web/fight-club" {
+			http.SetCookie(w, &http.Cookie{Name: "__Host-pv_event", Value: strings.Repeat("E", 43), Secure: true, Path: "/"})
+			w.Header().Set("Location", "/events/fight-club/")
+			w.WriteHeader(303)
+			return
+		}
+		if r.URL.Path == "/web-api/fight-club" && (len(r.Cookies()) != 1 || r.Cookies()[0].Name != "__Host-pv_event") {
+			t.Error("event cookie isolation")
+		}
 		if r.URL.Path == "/web/account" {
 			http.SetCookie(w, &http.Cookie{Name: "__Host-pv_web", Value: strings.Repeat("A", 43), Secure: true, Path: "/"})
 			w.Header().Set("Location", "/en/account.html")
@@ -111,7 +120,15 @@ func TestWebAdapter(t *testing.T) {
 	if call(launch, cookies).Header().Get("Location") != "/en/account.html" || call("/web-api/me", cookies).Code != 200 {
 		t.Fatal("same device")
 	}
-	if e := db.Revoke(t.Context(), login.Token); e != nil || call("/web-api/me", cookies).Code != 401 {
+	event := call("/web/fight-club?web_token="+token, cookies)
+	if event.Code != 303 || len(event.Result().Cookies()) != 3 {
+		t.Fatal("event launch", event.Code)
+	}
+	ec := append(event.Result().Cookies(), &http.Cookie{Name: "__Host-pv_web", Value: strings.Repeat("A", 43)})
+	if call("/web-api/fight-club", ec).Code != 200 {
+		t.Fatal("event visit")
+	}
+	if e := db.Revoke(t.Context(), login.Token); e != nil || call("/web-api/me", cookies).Code != 401 || call("/web-api/fight-club", ec).Code != 401 {
 		t.Fatal("revocation", e)
 	}
 }
