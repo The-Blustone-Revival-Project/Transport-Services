@@ -23,6 +23,7 @@ import (
 
 // Handler authenticates public transport before any application request is sent.
 type Handler struct {
+	probe                       discoveryProbeCache
 	web                         *webAdapter
 	clientIP                    ClientIPConfig
 	hosts                       map[string]destination

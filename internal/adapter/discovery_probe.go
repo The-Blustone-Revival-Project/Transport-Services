@@ -8,38 +8,58 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
-// Front Door cannot POST a discovery probe. GET on the same path is a health
-// contract: verify the session dependency and issue one bounded, credential-free
-// synthetic discovery POST through the configured backend TLS client. Never
-// forward caller metadata or return backend data/errors from this health mode.
+type discoveryProbeCache struct {
+	mu      sync.Mutex
+	expires time.Time
+	healthy bool
+}
+
+// Front Door HEADs become GETs at the gateway. Only share the health
+// verdict within this adapter. Player POSTs never take this lock.
 func (h *Handler) discoveryProbe(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	fail := func() {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"status":"unavailable"}`))
-	}
 	if r.URL.RawQuery != "" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	route, ok := h.routes["/launcher/GetBaseInfo"]
-	if !ok || route.Protected || route.Response != "envelope" {
-		fail()
+	if !h.discoveryHealthy() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"status":"unavailable"}`))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
+	_, _ = w.Write([]byte(`{"status":"ok"}`))
+}
+
+func (h *Handler) discoveryHealthy() bool {
+	c := &h.probe
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !time.Now().Before(c.expires) {
+		// A disconnected probe must not cancel the check for other edges.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c.healthy = h.checkDiscovery(ctx)
+		c.expires = time.Now().Add(15 * time.Second)
+	}
+	return c.healthy
+}
+
+// Verify both dependencies without forwarding caller metadata.
+func (h *Handler) checkDiscovery(ctx context.Context) bool {
+	route, ok := h.routes["/launcher/GetBaseInfo"]
+	if !ok || route.Protected || route.Response != "envelope" {
+		return false
+	}
 	if h.sessions.Ping(ctx) != nil {
-		fail()
-		return
+		return false
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, route.Upstream, strings.NewReader("app_code=_SR&res_ver=0&lang=en"))
 	if err != nil {
-		fail()
-		return
+		return false
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("Accept", "application/json")
@@ -51,19 +71,16 @@ func (h *Handler) discoveryProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		fail()
-		return
+		return false
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		fail()
-		return
+		return false
 	}
 	limit := min(h.responseLimit, 1<<20)
 	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil || int64(len(body)) > limit {
-		fail()
-		return
+		return false
 	}
 	var envelope struct {
 		Code int `json:"result_code"`
@@ -73,13 +90,11 @@ func (h *Handler) discoveryProbe(w http.ResponseWriter, r *http.Request) {
 		} `json:"ret_data"`
 	}
 	if json.Unmarshal(body, &envelope) != nil || (envelope.Code != 1 && envelope.Code != 1002) || envelope.Data.ResourceVersion == nil || *envelope.Data.ResourceVersion < 0 {
-		fail()
-		return
+		return false
 	}
 	u, err := url.Parse(envelope.Data.PVURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
-		fail()
-		return
+		return false
 	}
-	_, _ = w.Write([]byte(`{"status":"ok"}`))
+	return true
 }

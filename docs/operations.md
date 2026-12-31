@@ -100,3 +100,13 @@ Ingress load balancing, public TLS termination, trusted proxy configuration, net
 Independent partner transports may receive lookup-only session-service permission under their own revocable mTLS identities. Continued authorized lookup may keep an old transport token alive, and access revocation cannot withdraw keys already delivered to a partner. These behaviors are accepted for this deployment model.
 
 Where tighter control over session lifetime and key handling is required, we operate the transport adapter on the partner's behalf. The partner backend receives decoded requests through the configured backend trust relationship and receives no direct session-service lookup permission or public transport keys. Session expiry/revocation policy remains enforced by our adapter and session service. This arrangement does not prevent the partner backend from retaining application data that it legitimately receives.
+
+### Front Door discovery checks
+
+The gateway maps HEAD / to GET /launcher/GetBaseInfo. Each adapter shares
+one synthetic session and Platform-V check across concurrent probes and
+keeps only its pass/fail result for 15 seconds after completion. The first
+probe after expiry waits for a fresh check (five-second timeout). Failure
+and recovery can each take up to 15 extra seconds to become visible.
+Player POSTs always go upstream independently. HTTP responses remain
+no-store. A restart clears the in-memory result.

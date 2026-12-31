@@ -9,7 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 type discoveryUnavailableSession struct{ noSessions }
@@ -89,4 +92,71 @@ func TestDiscoveryProbeNeedsConfiguredRouteAndSession(t *testing.T) {
 			t.Fatal(w.Code)
 		}
 	}
+}
+
+func TestDiscoveryProbeCache(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const path = "/launcher/GetBaseInfo"
+		const body = `{"result_code":1,"ret_data":{"pv_url":"http://api.example","res_ver":0}}`
+		var probes, players atomic.Int32
+		started, release := make(chan struct{}), make(chan struct{})
+		rt := testTransport(func(r *http.Request) (*http.Response, error) {
+			if r.Header.Get("X-Blustone-Discovery-Probe") == "1" {
+				switch probes.Add(1) {
+				case 1:
+					close(started)
+					<-release
+				case 2:
+					return nil, errors.New("offline")
+				}
+			} else {
+				players.Add(1)
+			}
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		h, err := New(Config{Routes: []Route{{Path: path, Upstream: "http://example.test"}}}, noSessions{}, slog.Default(), rt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		get := func() int {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+			return w.Code
+		}
+		results := make(chan int, 32)
+		for range cap(results) {
+			go func() { results <- get() }()
+		}
+		<-started
+		for range 2 {
+			r := httptest.NewRequest("POST", path, strings.NewReader("res_ver=7"))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != 200 || w.Body.String() != body {
+				t.Errorf("player POST: %d %s", w.Code, w.Body.String())
+			}
+		}
+		close(release)
+		for range cap(results) {
+			if code := <-results; code != 200 {
+				t.Errorf("probe: %d", code)
+			}
+		}
+		if players.Load() != 2 || probes.Load() != 1 {
+			t.Fatalf("players=%d probes=%d", players.Load(), probes.Load())
+		}
+		time.Sleep(15*time.Second - time.Nanosecond)
+		if get() != 200 || probes.Load() != 1 {
+			t.Fatal("early refresh")
+		}
+		time.Sleep(time.Nanosecond)
+		if get() != 503 || get() != 503 || probes.Load() != 2 {
+			t.Fatal("failure not shared at expiry")
+		}
+		time.Sleep(15 * time.Second)
+		if get() != 200 || probes.Load() != 3 {
+			t.Fatal("recovery missed")
+		}
+	})
 }
