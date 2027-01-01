@@ -105,8 +105,8 @@ Where tighter control over session lifetime and key handling is required, we ope
 
 The gateway maps HEAD / to GET /launcher/GetBaseInfo. Each adapter shares
 one synthetic session and Platform-V check across concurrent probes and
-keeps only its pass/fail result for 15 seconds after completion. The first
+keeps only its pass/fail result for 30 seconds after completion. The first
 probe after expiry waits for a fresh check (five-second timeout). Failure
-and recovery can each take up to 15 extra seconds to become visible.
+and recovery can each take up to 30 extra seconds to become visible.
 Player POSTs always go upstream independently. HTTP responses remain
 no-store. A restart clears the in-memory result.

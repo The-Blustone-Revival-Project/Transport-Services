@@ -43,7 +43,7 @@ func (h *Handler) discoveryHealthy() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		c.healthy = h.checkDiscovery(ctx)
-		c.expires = time.Now().Add(15 * time.Second)
+		c.expires = time.Now().Add(30 * time.Second)
 	}
 	return c.healthy
 }

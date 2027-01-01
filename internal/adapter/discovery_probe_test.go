@@ -146,7 +146,7 @@ func TestDiscoveryProbeCache(t *testing.T) {
 		if players.Load() != 2 || probes.Load() != 1 {
 			t.Fatalf("players=%d probes=%d", players.Load(), probes.Load())
 		}
-		time.Sleep(15*time.Second - time.Nanosecond)
+		time.Sleep(30*time.Second - time.Nanosecond)
 		if get() != 200 || probes.Load() != 1 {
 			t.Fatal("early refresh")
 		}
@@ -154,7 +154,11 @@ func TestDiscoveryProbeCache(t *testing.T) {
 		if get() != 503 || get() != 503 || probes.Load() != 2 {
 			t.Fatal("failure not shared at expiry")
 		}
-		time.Sleep(15 * time.Second)
+		time.Sleep(30*time.Second - time.Nanosecond)
+		if get() != 503 || probes.Load() != 2 {
+			t.Fatal("early retry after failure")
+		}
+		time.Sleep(time.Nanosecond)
 		if get() != 200 || probes.Load() != 3 {
 			t.Fatal("recovery missed")
 		}
